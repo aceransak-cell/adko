@@ -7,6 +7,8 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.yourapp.gifmaker.engine.calligraphy.CalligraphyImporter
+import com.yourapp.gifmaker.engine.calligraphy.CalligraphyColorizer
+import com.yourapp.gifmaker.engine.calligraphy.FrameMotionEngine
 import com.yourapp.gifmaker.engine.export.GifEncoderEngine
 import com.yourapp.gifmaker.engine.export.GifSizeBudgetGuard
 import com.yourapp.gifmaker.engine.export.MediaStoreSaver
@@ -14,6 +16,7 @@ import com.yourapp.gifmaker.engine.pipeline.BatchRenderManager
 import com.yourapp.gifmaker.engine.pipeline.FrameLayerComposer
 import com.yourapp.gifmaker.engine.pipeline.VideoFrameExtractor
 import com.yourapp.gifmaker.engine.shaders.SmartGradientPalette
+import com.yourapp.gifmaker.engine.shaders.ShaderUniforms
 import com.yourapp.gifmaker.model.CalligraphyMotionPreset
 import com.yourapp.gifmaker.model.FrameMotionPreset
 import com.yourapp.gifmaker.model.FrameStyle
@@ -40,6 +43,97 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private var sourceFrames: List<Bitmap> = emptyList()
     private var exportJob: Job? = null
     private var previewPlaybackJob: Job? = null
+
+    // At 210x210 ARGB_8888, 60 cached frames require about 10 MiB.
+    // The cache owns these bitmaps; FrameLayerComposer only borrows them.
+    private var cachedCalligraphySignature: String = ""
+    private val stylizedCalligraphyCache = HashMap<Int, Bitmap>(RenderConfig.FRAME_COUNT)
+
+    private fun calligraphyCacheSignature(state: EditorUiState, palette: IntArray): String {
+        val bitmap = state.calligraphyBitmap
+        val identity = if (bitmap == null || bitmap.isRecycled) "none"
+            else "${System.identityHashCode(bitmap)}:${bitmap.width}x${bitmap.height}"
+        return listOf(
+            identity,
+            state.baseColorArgb,
+            state.gradientColorCount,
+            state.metallic.toBits(),
+            state.roughness.toBits(),
+            state.specularIntensity.toBits(),
+            state.applySmartGradientToCalligraphy,
+            state.applyChromeSheenToCalligraphy,
+            state.applyLiquidToCalligraphy,
+            state.enableLiquidMetalBand,
+            state.frameMotionPreset.name,
+            state.frameCount,
+            state.bezelThicknessPx.toBits(),
+            state.bezelBaseAngleDeg.toBits(),
+            palette.contentHashCode()
+        ).joinToString("|")
+    }
+
+    @Synchronized
+    private fun clearStylizedCalligraphyCache() {
+        stylizedCalligraphyCache.values.forEach { bitmap ->
+            if (!bitmap.isRecycled) bitmap.recycle()
+        }
+        stylizedCalligraphyCache.clear()
+        cachedCalligraphySignature = ""
+    }
+
+    @Synchronized
+    private fun getOrBuildStylizedCalligraphy(
+        state: EditorUiState,
+        frameIndex: Int,
+        palette: IntArray
+    ): Bitmap? {
+        val source = state.calligraphyBitmap ?: return null
+        if (source.isRecycled) return null
+
+        val signature = calligraphyCacheSignature(state, palette)
+        if (signature != cachedCalligraphySignature) {
+            clearStylizedCalligraphyCache()
+            cachedCalligraphySignature = signature
+        }
+
+        val safeTotal = state.frameCount.coerceAtLeast(1)
+        val index = frameIndex.coerceIn(0, safeTotal - 1)
+        stylizedCalligraphyCache[index]?.let { cached ->
+            if (!cached.isRecycled) return cached
+        }
+
+        val motion = FrameMotionEngine.evaluate(
+            frameIndex = index,
+            totalFrames = safeTotal,
+            preset = state.frameMotionPreset,
+            baseThicknessPx = state.bezelThicknessPx,
+            baseAngleDeg = state.bezelBaseAngleDeg
+        )
+        val uniforms = ShaderUniforms(
+            width = RenderConfig.CANVAS_SIZE.toFloat(),
+            height = RenderConfig.CANVAS_SIZE.toFloat(),
+            centerX = RenderConfig.CENTER_X,
+            centerY = RenderConfig.CENTER_Y,
+            outerRadius = RenderConfig.OUTER_RADIUS,
+            thicknessPx = motion.effectiveThicknessPx,
+            progress = index.toFloat() / safeTotal.toFloat(),
+            lightAngleRad = motion.lightAngleRad,
+            metallic = state.metallic,
+            roughness = state.roughness,
+            specularIntensity = (state.specularIntensity * motion.specularBoost).coerceIn(0f, 1f),
+            liquidFlowSpeed = motion.liquidSpeedMultiplier,
+            palette = palette
+        )
+        val styled = CalligraphyColorizer.stylize(
+            calligraphySource = source,
+            uniforms = uniforms,
+            applySmartGradient = state.applySmartGradientToCalligraphy,
+            applyChromeSheen = state.applyChromeSheenToCalligraphy,
+            applyLiquidReflection = state.applyLiquidToCalligraphy && state.enableLiquidMetalBand
+        )
+        stylizedCalligraphyCache[index] = styled
+        return styled
+    }
 
     init {
         val defaultFrame = Bitmap.createBitmap(
@@ -142,6 +236,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             val loaded = CalligraphyImporter.loadFromUri(getApplication(), uri, maxDim = 210)
             if (loaded != null) {
+                clearStylizedCalligraphyCache()
                 _uiState.update {
                     it.copy(
                         calligraphyBitmap = loaded,
@@ -269,6 +364,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             metallicBoost = state.metallic
         )
 
+        val cachedCalligraphy = getOrBuildStylizedCalligraphy(state, safeIndex, palette)
         val preview = FrameLayerComposer.composeFrame(
             FrameLayerComposer.ComposeRequest(
                 frameIndex = safeIndex,
@@ -280,6 +376,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 baseBezelThicknessPx = state.bezelThicknessPx,
                 baseBezelAngleDeg = state.bezelBaseAngleDeg,
                 calligraphyBitmap = state.calligraphyBitmap,
+                preStyledCalligraphyBitmap = cachedCalligraphy,
                 calligraphyMotionPreset = state.calligraphyMotionPreset,
                 calligraphyOffsetX = state.calligraphyOffsetX,
                 calligraphyOffsetY = state.calligraphyOffsetY,
@@ -374,6 +471,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         baseBezelThicknessPx = state.bezelThicknessPx,
                         baseBezelAngleDeg = state.bezelBaseAngleDeg,
                         calligraphyBitmap = state.calligraphyBitmap,
+                        preStyledCalligraphyBitmap = getOrBuildStylizedCalligraphy(state, idx, palette),
                         calligraphyMotionPreset = state.calligraphyMotionPreset,
                         calligraphyOffsetX = state.calligraphyOffsetX,
                         calligraphyOffsetY = state.calligraphyOffsetY,
@@ -427,6 +525,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     override fun onCleared() {
         stopPreviewPlayback()
+        clearStylizedCalligraphyCache()
         super.onCleared()
         BatchRenderManager.recycleFrames(sourceFrames)
         _uiState.value.previewBitmap?.let { if (!it.isRecycled) it.recycle() }
