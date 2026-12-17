@@ -11,6 +11,7 @@ import com.yourapp.gifmaker.engine.calligraphy.CalligraphyMotionEngine
 import com.yourapp.gifmaker.engine.calligraphy.FrameMotionEngine
 import com.yourapp.gifmaker.engine.frames.BezelRenderer
 import com.yourapp.gifmaker.engine.frames.DoubleRingBezel
+import com.yourapp.gifmaker.engine.frames.EngravedMetalBezel
 import com.yourapp.gifmaker.engine.frames.LiquidEdgeBezel
 import com.yourapp.gifmaker.engine.frames.RibbedRopeBezel
 import com.yourapp.gifmaker.engine.frames.SegmentedTechBezel
@@ -20,6 +21,7 @@ import com.yourapp.gifmaker.engine.mirror.CircularMaskEngine
 import com.yourapp.gifmaker.engine.mirror.StandardMirrorEffect
 import com.yourapp.gifmaker.engine.shaders.LiquidMetalFlowShader
 import com.yourapp.gifmaker.engine.shaders.ShaderUniforms
+import com.yourapp.gifmaker.model.ChromeFinishMode
 import com.yourapp.gifmaker.model.CalligraphyMotionPreset
 import com.yourapp.gifmaker.model.FrameMotionPreset
 import com.yourapp.gifmaker.model.FrameStyle
@@ -52,6 +54,8 @@ object FrameLayerComposer {
         val applySmartGradientToCalligraphy: Boolean = true,
         val applyChromeSheenToCalligraphy: Boolean = true,
         val applyLiquidToCalligraphy: Boolean = true,
+        val calligraphyEngraved: Boolean = false,
+        val chromeFinishMode: ChromeFinishMode = ChromeFinishMode.SHARP_POLISHED,
         val enableLiquidMetalBand: Boolean = true,
         val palette: IntArray,
         val metallic: Float = 0.88f,
@@ -87,7 +91,9 @@ object FrameLayerComposer {
             roughness = request.roughness,
             specularIntensity = (request.specularIntensity * frameMotion.specularBoost).coerceIn(0f, 1f),
             liquidFlowSpeed = frameMotion.liquidSpeedMultiplier,
-            palette = request.palette
+            palette = request.palette,
+            chromeFinishMode = request.chromeFinishMode,
+            calligraphyEngraved = request.calligraphyEngraved
         )
 
         // 2. تطبيق المرآة (ضبابية أو عادية أو غيرها)
@@ -121,7 +127,8 @@ object FrameLayerComposer {
                 uniforms = uniforms,
                 applySmartGradient = request.applySmartGradientToCalligraphy,
                 applyChromeSheen = request.applyChromeSheenToCalligraphy,
-                applyLiquidReflection = request.applyLiquidToCalligraphy
+                applyLiquidReflection = request.applyLiquidToCalligraphy,
+                applyInnerEngrave = request.calligraphyEngraved
             )
             val ownsStyledCalligraphy = suppliedStyled == null || request.recyclePreStyledCalligraphyBitmap
 
@@ -203,6 +210,7 @@ object FrameLayerComposer {
         // 5. رسم الإطار المعدني المختار (نصف القطر الخارجي ثابت 160 والسماكة للداخل فقط)
         val bezelRenderer: BezelRenderer = when (request.frameStyle) {
             FrameStyle.SMOOTH_CHROME -> SmoothChromeBezel()
+            FrameStyle.ENGRAVED_METAL -> EngravedMetalBezel()
             FrameStyle.RIBBED_ROPE -> RibbedRopeBezel()
             FrameStyle.DOUBLE_RING -> DoubleRingBezel()
             FrameStyle.LIQUID_EDGE -> LiquidEdgeBezel()
