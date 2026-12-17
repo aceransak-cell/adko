@@ -73,7 +73,7 @@ fun FrameAndMotionPanel(
             Text("حفر داخلي للمخطوطة (Inner Emboss)", style = MaterialTheme.typography.bodyMedium)
             Switch(checked = state.calligraphyEngraved, onCheckedChange = onCalligraphyEngravedChange)
         }
-        OutlinedButton(onClick = onResetDesignSettings, modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(onClick = onResetDesignSettings, enabled = !state.isRendering, modifier = Modifier.fillMaxWidth()) {
             Text("إعادة ضبط إعدادات التصميم والحركة")
         }
 
