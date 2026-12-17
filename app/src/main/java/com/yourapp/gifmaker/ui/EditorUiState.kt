@@ -35,6 +35,8 @@ data class EditorUiState(
     val fps: Int = RenderConfig.FPS, // 10 FPS
     val frameCount: Int = RenderConfig.FRAME_COUNT, // 60 إطاراً
     val previewBitmap: Bitmap? = null,
+    val isPlayingPreview: Boolean = false,
+    val previewFrameIndex: Int = 0,
     val isRendering: Boolean = false,
     val progressText: String = "",
     val lastSavedUri: Uri? = null,
