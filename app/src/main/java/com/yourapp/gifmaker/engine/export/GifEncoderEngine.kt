@@ -1,0 +1,386 @@
+package com.yourapp.gifmaker.engine.export
+
+import android.graphics.Bitmap
+import android.graphics.Color
+import com.yourapp.gifmaker.model.RenderConfig
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.OutputStream
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * محرك ترميز GIF قياسي بمقاس 320x320 ولوحة ألوان إجبارية 256 لوناً
+ * ومعدل إطارات 10 FPS (تأخير 100ms لكل إطار).
+ */
+class GifEncoderEngine {
+
+    enum class DitherMode {
+        FLOYD_STEINBERG,
+        ORDERED_LIGHT,
+        NONE
+    }
+
+    data class EncodeOptions(
+        val width: Int = RenderConfig.CANVAS_SIZE,
+        val height: Int = RenderConfig.CANVAS_SIZE,
+        val fps: Int = RenderConfig.FPS,
+        val loopCount: Int = 0, // 0 = تكرار لا نهائي
+        val ditherMode: DitherMode = DitherMode.ORDERED_LIGHT,
+        val useGlobal256Palette: Boolean = true
+    )
+
+    fun encodeToBytes(
+        frames: List<Bitmap>,
+        options: EncodeOptions = EncodeOptions()
+    ): ByteArray {
+        require(frames.isNotEmpty()) { "Frames list cannot be empty" }
+        val out = ByteArrayOutputStream()
+        writeGif(frames, out, options)
+        return out.toByteArray()
+    }
+
+    fun writeGif(
+        frames: List<Bitmap>,
+        output: OutputStream,
+        options: EncodeOptions
+    ) {
+        val w = options.width
+        val h = options.height
+        val delayCentiseconds = max(1, (100f / options.fps.coerceAtLeast(1)).toInt()) // 10 FPS -> 10 cs (100ms)
+
+        // بناء لوحة 256 لوناً (إجباري 256 لوناً دائماً)
+        val globalPalette = if (options.useGlobal256Palette) {
+            buildMandatory256Palette(frames)
+        } else {
+            null
+        }
+
+        // 1. Header ("GIF89a")
+        writeAscii(output, "GIF89a")
+
+        // 2. Logical Screen Descriptor (320x320)
+        writeShortLE(output, w)
+        writeShortLE(output, h)
+
+        val gctFlag = if (globalPalette != null) 1 else 0
+        val colorRes = 7 // 8 bits per channel
+        val sortFlag = 0
+        val gctSize = 7 // 2^(7+1) = 256 colors (إجباري)
+        val packedLsd = (gctFlag shl 7) or (colorRes shl 4) or (sortFlag shl 3) or gctSize
+        output.write(packedLsd)
+        output.write(0) // Background Color Index
+        output.write(0) // Pixel Aspect Ratio
+
+        // 3. Global Color Table (256 * 3 = 768 bytes)
+        if (globalPalette != null) {
+            writePalette256(output, globalPalette)
+        }
+
+        // 4. Netscape Looping Extension
+        output.write(0x21)
+        output.write(0xFF)
+        output.write(11)
+        writeAscii(output, "NETSCAPE2.0")
+        output.write(3)
+        output.write(1)
+        writeShortLE(output, options.loopCount)
+        output.write(0)
+
+        // 5. ترميز كل إطار (60 إطاراً افتراضياً)
+        for (frame in frames) {
+            val scaled = if (frame.width != w || frame.height != h) {
+                Bitmap.createScaledBitmap(frame, w, h, true)
+            } else {
+                frame
+            }
+
+            val palette = globalPalette ?: buildMandatory256Palette(listOf(scaled))
+            val indexedPixels = mapBitmapTo256Palette(scaled, palette, options.ditherMode)
+
+            // Graphic Control Extension (Delay = 100ms عند 10 FPS)
+            output.write(0x21)
+            output.write(0xF9)
+            output.write(4)
+            output.write(0x04) // Do not dispose (تراكم الإطارات يقلل حجم LZW)
+            writeShortLE(output, delayCentiseconds)
+            output.write(0) // Transparent index
+            output.write(0)
+
+            // Image Descriptor
+            output.write(0x2C)
+            writeShortLE(output, 0)
+            writeShortLE(output, 0)
+            writeShortLE(output, w)
+            writeShortLE(output, h)
+
+            val lctFlag = if (globalPalette == null) 1 else 0
+            val lctSize = 7 // 256 ألوان
+            val packedImg = (lctFlag shl 7) or lctSize
+            output.write(packedImg)
+
+            if (globalPalette == null) {
+                writePalette256(output, palette)
+            }
+
+            // LZW Image Data (minimum code size = 8 لـ 256 لوناً)
+            writeLzwImageData(output, minCodeSize = 8, pixels = indexedPixels)
+
+            if (scaled !== frame && !scaled.isRecycled) {
+                scaled.recycle()
+            }
+        }
+
+        // 6. Trailer
+        output.write(0x3B)
+        output.flush()
+    }
+
+    /**
+     * يبني لوحة ألوان من 256 لوناً بالضبط (MANDATORY_COLOR_COUNT = 256)
+     */
+    fun buildMandatory256Palette(frames: List<Bitmap>): IntArray {
+        val targetCount = RenderConfig.MANDATORY_COLOR_COUNT // 256
+        val counts = HashMap<Int, Int>(4096)
+
+        for (bmp in frames) {
+            val step = max(1, (bmp.width * bmp.height) / 16000)
+            for (y in 0 until bmp.height step max(1, (step / 4).coerceAtLeast(1))) {
+                for (x in 0 until bmp.width step 2) {
+                    val c = bmp.getPixel(x, y)
+                    // تكميم مبدئي 5-5-5 لتجميع الألوان المتقاربة ثم إكمال الـ 256
+                    val q = Color.rgb(
+                        (Color.red(c) ushr 3) shl 3,
+                        (Color.green(c) ushr 3) shl 3,
+                        (Color.blue(c) ushr 3) shl 3
+                    )
+                    counts[q] = (counts[q] ?: 0) + 1
+                }
+            }
+        }
+
+        val sorted = counts.entries
+            .sortedByDescending { it.value }
+            .map { it.key }
+            .take(targetCount)
+
+        val result = IntArray(targetCount) { idx ->
+            if (idx < sorted.size) {
+                sorted[idx]
+            } else {
+                // إكمال بقية الخانات حتى 256 لوناً متوازناً لضمان وجود 256 مدخلاً دائماً
+                val v = ((idx * 255) / (targetCount - 1)).coerceIn(0, 255)
+                Color.rgb(v, v, v)
+            }
+        }
+        return result
+    }
+
+    private fun mapBitmapTo256Palette(
+        bitmap: Bitmap,
+        palette: IntArray,
+        ditherMode: DitherMode
+    ): ByteArray {
+        val w = bitmap.width
+        val h = bitmap.height
+        val out = ByteArray(w * h)
+        val cache = HashMap<Int, Int>(2048)
+
+        val rBuf = IntArray(w * h)
+        val gBuf = IntArray(w * h)
+        val bBuf = IntArray(w * h)
+
+        for (i in 0 until w * h) {
+            val x = i % w
+            val y = i / w
+            val c = bitmap.getPixel(x, y)
+            rBuf[i] = Color.red(c)
+            gBuf[i] = Color.green(c)
+            bBuf[i] = Color.blue(c)
+        }
+
+        val bayer4 = arrayOf(
+            intArrayOf(0, 8, 2, 10),
+            intArrayOf(12, 4, 14, 6),
+            intArrayOf(3, 11, 1, 9),
+            intArrayOf(15, 7, 13, 5)
+        )
+
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                val idx = y * w + x
+                var r = rBuf[idx].coerceIn(0, 255)
+                var g = gBuf[idx].coerceIn(0, 255)
+                var b = bBuf[idx].coerceIn(0, 255)
+
+                if (ditherMode == DitherMode.ORDERED_LIGHT) {
+                    val threshold = ((bayer4[y and 3][x and 3] - 7.5f) * 1.2f).toInt()
+                    r = (r + threshold).coerceIn(0, 255)
+                    g = (g + threshold).coerceIn(0, 255)
+                    b = (b + threshold).coerceIn(0, 255)
+                }
+
+                val key = (r shl 16) or (g shl 8) or b
+                val palIdx = if (ditherMode == DitherMode.NONE) {
+                    cache[key] ?: findNearestPaletteIndex(r, g, b, palette).also { cache[key] = it }
+                } else {
+                    findNearestPaletteIndex(r, g, b, palette)
+                }
+
+                out[idx] = palIdx.toByte()
+
+                if (ditherMode == DitherMode.FLOYD_STEINBERG) {
+                    val chosen = palette[palIdx]
+                    val errR = r - Color.red(chosen)
+                    val errG = g - Color.green(chosen)
+                    val errB = b - Color.blue(chosen)
+
+                    distributeError(rBuf, gBuf, bBuf, x + 1, y, w, h, errR, errG, errB, 7, 16)
+                    distributeError(rBuf, gBuf, bBuf, x - 1, y + 1, w, h, errR, errG, errB, 3, 16)
+                    distributeError(rBuf, gBuf, bBuf, x, y + 1, w, h, errR, errG, errB, 5, 16)
+                    distributeError(rBuf, gBuf, bBuf, x + 1, y + 1, w, h, errR, errG, errB, 1, 16)
+                }
+            }
+        }
+
+        return out
+    }
+
+    private fun distributeError(
+        rBuf: IntArray,
+        gBuf: IntArray,
+        bBuf: IntArray,
+        x: Int,
+        y: Int,
+        w: Int,
+        h: Int,
+        errR: Int,
+        errG: Int,
+        errB: Int,
+        num: Int,
+        den: Int
+    ) {
+        if (x !in 0 until w || y !in 0 until h) return
+        val idx = y * w + x
+        rBuf[idx] = (rBuf[idx] + (errR * num) / den).coerceIn(0, 255)
+        gBuf[idx] = (gBuf[idx] + (errG * num) / den).coerceIn(0, 255)
+        bBuf[idx] = (bBuf[idx] + (errB * num) / den).coerceIn(0, 255)
+    }
+
+    private fun findNearestPaletteIndex(r: Int, g: Int, b: Int, palette: IntArray): Int {
+        var bestIdx = 0
+        var bestDist = Int.MAX_VALUE
+        for (i in palette.indices) {
+            val c = palette[i]
+            val dr = r - Color.red(c)
+            val dg = g - Color.green(c)
+            val db = b - Color.blue(c)
+            val dist = dr * dr + dg * dg + db * db
+            if (dist < bestDist) {
+                bestDist = dist
+                bestIdx = i
+                if (dist == 0) break
+            }
+        }
+        return bestIdx
+    }
+
+    private fun writePalette256(output: OutputStream, palette: IntArray) {
+        for (i in 0 until RenderConfig.MANDATORY_COLOR_COUNT) {
+            val c = palette.getOrElse(i) { Color.BLACK }
+            output.write(Color.red(c))
+            output.write(Color.green(c))
+            output.write(Color.blue(c))
+        }
+    }
+
+    @Throws(IOException::class)
+    private fun writeLzwImageData(output: OutputStream, minCodeSize: Int, pixels: ByteArray) {
+        output.write(minCodeSize)
+
+        val clearCode = 1 shl minCodeSize // 256
+        val eoiCode = clearCode + 1      // 257
+        var codeSize = minCodeSize + 1
+        var nextCode = eoiCode + 1
+        val maxCode = 4095
+
+        var codeTable = HashMap<Long, Int>(4096)
+        fun resetTable() {
+            codeSize = minCodeSize + 1
+            nextCode = eoiCode + 1
+            codeTable.clear()
+        }
+
+        val bitBuffer = ByteArrayOutputStream()
+        var currentBits = 0
+        var bitCount = 0
+
+        fun emitCode(code: Int) {
+            currentBits = currentBits or (code shl bitCount)
+            bitCount += codeSize
+            while (bitCount >= 8) {
+                bitBuffer.write(currentBits and 0xFF)
+                currentBits = currentBits ushr 8
+                bitCount -= 8
+            }
+        }
+
+        fun flushBits() {
+            if (bitCount > 0) {
+                bitBuffer.write(currentBits and 0xFF)
+                currentBits = 0
+                bitCount = 0
+            }
+        }
+
+        resetTable()
+        emitCode(clearCode)
+
+        if (pixels.isNotEmpty()) {
+            var prefix = pixels[0].toInt() and 0xFF
+            for (i in 1 until pixels.size) {
+                val k = pixels[i].toInt() and 0xFF
+                val key = (prefix.toLong() shl 8) or k.toLong()
+                val existing = codeTable[key]
+                if (existing != null) {
+                    prefix = existing
+                } else {
+                    emitCode(prefix)
+                    if (nextCode <= maxCode) {
+                        codeTable[key] = nextCode++
+                        if (nextCode > (1 shl codeSize) && codeSize < 12) {
+                            codeSize++
+                        }
+                    } else {
+                        emitCode(clearCode)
+                        resetTable()
+                    }
+                    prefix = k
+                }
+            }
+            emitCode(prefix)
+        }
+
+        emitCode(eoiCode)
+        flushBits()
+
+        val rawBytes = bitBuffer.toByteArray()
+        var offset = 0
+        while (offset < rawBytes.size) {
+            val blockLen = min(255, rawBytes.size - offset)
+            output.write(blockLen)
+            output.write(rawBytes, offset, blockLen)
+            offset += blockLen
+        }
+        output.write(0) // Block Terminator
+    }
+
+    private fun writeAscii(out: OutputStream, s: String) {
+        out.write(s.toByteArray(Charsets.US_ASCII))
+    }
+
+    private fun writeShortLE(out: OutputStream, v: Int) {
+        out.write(v and 0xFF)
+        out.write((v ushr 8) and 0xFF)
+    }
+}
