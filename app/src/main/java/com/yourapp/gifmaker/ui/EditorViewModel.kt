@@ -19,12 +19,15 @@ import com.yourapp.gifmaker.model.FrameMotionPreset
 import com.yourapp.gifmaker.model.FrameStyle
 import com.yourapp.gifmaker.model.MirrorMode
 import com.yourapp.gifmaker.model.RenderConfig
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class EditorViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -45,35 +48,87 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun onMediaPicked(uri: Uri, isVideo: Boolean) {
+        if (_uiState.value.isRendering) return
+
+        val requestState = _uiState.value
         _uiState.update {
             it.copy(
                 selectedMediaUri = uri,
                 isRendering = true,
-                progressText = "جاري تجهيز الإطارات...",
+                progressText = if (isVideo) {
+                    "جاري استخراج ${requestState.frameCount} إطاراً من الفيديو..."
+                } else {
+                    "جاري تجهيز الصورة..."
+                },
                 statusMessage = null
             )
         }
-        viewModelScope.launch {
-            val extracted = if (isVideo) {
-                VideoFrameExtractor.extractVideoFrames(
-                    context = getApplication(),
-                    videoUri = uri,
-                    startTimeMs = _uiState.value.videoStartTimeMs,
-                    frameCount = _uiState.value.frameCount,
-                    fps = _uiState.value.fps
-                )
-            } else {
-                val bmp = CalligraphyImporter.loadFromUri(getApplication(), uri, maxDim = RenderConfig.CANVAS_SIZE)
-                if (bmp != null) VideoFrameExtractor.generateStaticImageFrames(bmp, _uiState.value.frameCount)
-                else emptyList()
-            }
 
-            if (extracted.isNotEmpty()) {
-                BatchRenderManager.recycleFrames(sourceFrames)
+        viewModelScope.launch {
+            try {
+                val extracted = withContext(Dispatchers.IO) {
+                    if (isVideo) {
+                        VideoFrameExtractor.extractVideoFrames(
+                            context = getApplication<Application>(),
+                            videoUri = uri,
+                            startTimeMs = requestState.videoStartTimeMs,
+                            frameCount = requestState.frameCount,
+                            fps = requestState.fps,
+                            onProgress = { current, total ->
+                                _uiState.update {
+                                    it.copy(progressText = "استخراج الإطار $current من $total...")
+                                }
+                            }
+                        )
+                    } else {
+                        val bitmap = CalligraphyImporter.loadFromUri(
+                            context = getApplication<Application>(),
+                            uri = uri,
+                            maxDim = RenderConfig.CANVAS_SIZE
+                        ) ?: throw IllegalStateException("تعذرت قراءة الصورة المحددة.")
+
+                        try {
+                            VideoFrameExtractor.generateStaticImageFrames(
+                                bitmap,
+                                requestState.frameCount
+                            )
+                        } finally {
+                            if (!bitmap.isRecycled) bitmap.recycle()
+                        }
+                    }
+                }
+
+                val oldFrames = sourceFrames
                 sourceFrames = extracted
+                BatchRenderManager.recycleFrames(oldFrames)
+
+                _uiState.update {
+                    it.copy(
+                        isRendering = false,
+                        progressText = "",
+                        statusMessage = "تم تحميل ${extracted.size} إطاراً بنجاح"
+                    )
+                }
+                refreshSinglePreview(frameIndex = 0)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: OutOfMemoryError) {
+                _uiState.update {
+                    it.copy(
+                        isRendering = false,
+                        progressText = "",
+                        statusMessage = "نفدت الذاكرة أثناء استيراد الوسائط. أغلق التطبيقات الأخرى وحاول مجدداً."
+                    )
+                }
+            } catch (error: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isRendering = false,
+                        progressText = "",
+                        statusMessage = "تعذر استيراد ${if (isVideo) "الفيديو" else "الصورة"}: ${error.localizedMessage ?: "خطأ غير معروف"}"
+                    )
+                }
             }
-            _uiState.update { it.copy(isRendering = false, progressText = "") }
-            refreshSinglePreview(frameIndex = 0)
         }
     }
 
