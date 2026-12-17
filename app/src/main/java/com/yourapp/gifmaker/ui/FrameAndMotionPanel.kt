@@ -1,0 +1,99 @@
+package com.yourapp.gifmaker.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.yourapp.gifmaker.model.CalligraphyMotionPreset
+import com.yourapp.gifmaker.model.FrameMotionPreset
+import com.yourapp.gifmaker.model.FrameStyle
+import com.yourapp.gifmaker.model.RenderConfig
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun FrameAndMotionPanel(
+    state: EditorUiState,
+    onThicknessChange: (Float) -> Unit,
+    onFrameStyleChange: (FrameStyle) -> Unit,
+    onFrameMotionChange: (FrameMotionPreset) -> Unit,
+    onCalligraphyMotionChange: (CalligraphyMotionPreset) -> Unit,
+    onCalligraphyRotationChange: (Float) -> Unit,
+    onCalligraphyScaleChange: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            text = "سماكة الإطار للداخل (نصف القطر الخارجي 160 ثابت): ${"%.1f".format(state.bezelThicknessPx)} px",
+            style = MaterialTheme.typography.bodyMedium
+        )
+        Slider(
+            value = state.bezelThicknessPx,
+            onValueChange = onThicknessChange,
+            valueRange = RenderConfig.MIN_BEZEL_THICKNESS..RenderConfig.MAX_BEZEL_THICKNESS
+        )
+
+        Text(text = "شكل الإطار المعدني", style = MaterialTheme.typography.titleSmall)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FrameStyle.entries.forEach { style ->
+                FilterChip(
+                    selected = state.frameStyle == style,
+                    onClick = { onFrameStyleChange(style) },
+                    label = { Text(style.titleAr) }
+                )
+            }
+        }
+
+        Text(text = "حركة الإطار", style = MaterialTheme.typography.titleSmall)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FrameMotionPreset.entries.forEach { preset ->
+                FilterChip(
+                    selected = state.frameMotionPreset == preset,
+                    onClick = { onFrameMotionChange(preset) },
+                    label = { Text(preset.titleAr) }
+                )
+            }
+        }
+
+        Text(text = "دوران وحركة المخطوطة", style = MaterialTheme.typography.titleSmall)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            CalligraphyMotionPreset.entries.forEach { preset ->
+                FilterChip(
+                    selected = state.calligraphyMotionPreset == preset,
+                    onClick = { onCalligraphyMotionChange(preset) },
+                    label = { Text(preset.titleAr) }
+                )
+            }
+        }
+
+        Text(
+            text = "زاوية دوران المخطوطة: ${state.calligraphyRotationDeg.toInt()}°",
+            style = MaterialTheme.typography.bodySmall
+        )
+        Slider(
+            value = state.calligraphyRotationDeg,
+            onValueChange = onCalligraphyRotationChange,
+            valueRange = 0f..360f
+        )
+
+        Text(
+            text = "حجم المخطوطة: ${"%.2f".format(state.calligraphyScale)}x",
+            style = MaterialTheme.typography.bodySmall
+        )
+        Slider(
+            value = state.calligraphyScale,
+            onValueChange = onCalligraphyScaleChange,
+            valueRange = 0.4f..1.6f
+        )
+    }
+}
