@@ -1,20 +1,27 @@
 package com.yourapp.gifmaker.ui
 
 import android.graphics.Color
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.yourapp.gifmaker.model.MirrorMode
 
@@ -30,6 +37,13 @@ fun ColorShaderAndMirrorPanel(
     onLiquidBandChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val hsv = remember(state.baseColorArgb) {
+        FloatArray(3).also { Color.colorToHSV(state.baseColorArgb, it) }
+    }
+    val hue = hsv[0]
+    val saturation = hsv[1]
+    val value = hsv[2]
+
     val quickColors = listOf(
         "أزرق" to Color.rgb(0, 145, 255),
         "ذهبي" to Color.rgb(235, 185, 65),
@@ -65,7 +79,74 @@ fun ColorShaderAndMirrorPanel(
             }
         }
 
-        Text(text = "اللون الأساسي (يطبق على الإطار والمخطوطة)", style = MaterialTheme.typography.titleSmall)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(text = "طيف الألوان الكامل (أي لون)", style = MaterialTheme.typography.titleSmall)
+            Box(
+                modifier = Modifier
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(androidx.compose.ui.graphics.Color(state.baseColorArgb))
+                    .border(
+                        1.dp,
+                        MaterialTheme.colorScheme.outline,
+                        CircleShape
+                    )
+            )
+        }
+
+        Text(
+            text = "درجة اللون (Hue): ${hue.toInt()}°",
+            style = MaterialTheme.typography.bodySmall
+        )
+        Slider(
+            value = hue,
+            onValueChange = { newHue ->
+                onBaseColorChange(
+                    Color.HSVToColor(
+                        floatArrayOf(
+                            newHue.coerceIn(0f, 360f),
+                            saturation.coerceAtLeast(0.25f),
+                            value.coerceAtLeast(0.25f)
+                        )
+                    )
+                )
+            },
+            valueRange = 0f..360f
+        )
+
+        Text(
+            text = "التشبع اللوني (Saturation): ${(saturation * 100).toInt()}%",
+            style = MaterialTheme.typography.bodySmall
+        )
+        Slider(
+            value = saturation,
+            onValueChange = { newSat ->
+                onBaseColorChange(
+                    Color.HSVToColor(floatArrayOf(hue, newSat, value))
+                )
+            },
+            valueRange = 0f..1f
+        )
+
+        Text(
+            text = "الإضاءة/السطوع (Value): ${(value * 100).toInt()}%",
+            style = MaterialTheme.typography.bodySmall
+        )
+        Slider(
+            value = value,
+            onValueChange = { newVal ->
+                onBaseColorChange(
+                    Color.HSVToColor(floatArrayOf(hue, saturation, newVal))
+                )
+            },
+            valueRange = 0f..1f
+        )
+
+        Text(text = "اختصارات سريعة", style = MaterialTheme.typography.bodySmall)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             quickColors.forEach { (label, argb) ->
                 FilterChip(
