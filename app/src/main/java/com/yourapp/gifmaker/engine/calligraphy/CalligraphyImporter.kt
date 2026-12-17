@@ -119,16 +119,9 @@ object CalligraphyImporter {
 
         val pixels = IntArray(count.toInt())
         bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
-        var transparent = 0
-        var semiTransparent = 0
-        for (pixel in pixels) {
-            val alpha = Color.alpha(pixel)
-            if (alpha < 20) transparent++
-            else if (alpha < 245) semiTransparent++
-        }
-        val total = pixels.size.coerceAtLeast(1)
-        return transparent.toFloat() / total > 0.04f ||
-            semiTransparent.toFloat() / total > 0.03f
+        // Even a small transparent/antialiased edge is meaningful alpha data.
+        // Do not flood-fill PNG artwork merely because the transparent area is sparse.
+        return pixels.any { Color.alpha(it) < 255 }
     }
 
     /**
@@ -305,21 +298,21 @@ object CalligraphyImporter {
         var blueSum = 0L
         var count = 0L
 
+        fun addOpaque(pixel: Int) {
+            if (Color.alpha(pixel) < 10) return
+            redSum += Color.red(pixel)
+            greenSum += Color.green(pixel)
+            blueSum += Color.blue(pixel)
+            count++
+        }
+
         for (x in 0 until w) {
-            val top = pixels[x]
-            val bottom = pixels[(h - 1) * w + x]
-            redSum += Color.red(top) + Color.red(bottom)
-            greenSum += Color.green(top) + Color.green(bottom)
-            blueSum += Color.blue(top) + Color.blue(bottom)
-            count += 2
+            addOpaque(pixels[x])
+            addOpaque(pixels[(h - 1) * w + x])
         }
         for (y in 1 until h - 1) {
-            val left = pixels[y * w]
-            val right = pixels[y * w + w - 1]
-            redSum += Color.red(left) + Color.red(right)
-            greenSum += Color.green(left) + Color.green(right)
-            blueSum += Color.blue(left) + Color.blue(right)
-            count += 2
+            addOpaque(pixels[y * w])
+            addOpaque(pixels[y * w + w - 1])
         }
 
         if (count == 0L) return Color.BLACK
