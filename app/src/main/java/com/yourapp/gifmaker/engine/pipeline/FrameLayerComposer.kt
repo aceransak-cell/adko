@@ -42,6 +42,7 @@ object FrameLayerComposer {
         val calligraphyBitmap: Bitmap? = null,
         /** Pre-stylized bitmap owned by the caller/cache; the composer must never recycle it. */
         val preStyledCalligraphyBitmap: Bitmap? = null,
+        val recyclePreStyledCalligraphyBitmap: Boolean = false,
         val calligraphyMotionPreset: CalligraphyMotionPreset = CalligraphyMotionPreset.STATIC,
         val calligraphyOffsetX: Float = 0f,
         val calligraphyOffsetY: Float = 0f,
@@ -121,7 +122,7 @@ object FrameLayerComposer {
                 applyChromeSheen = request.applyChromeSheenToCalligraphy,
                 applyLiquidReflection = request.applyLiquidToCalligraphy
             )
-            val ownsStyledCalligraphy = suppliedStyled == null
+            val ownsStyledCalligraphy = suppliedStyled == null || request.recyclePreStyledCalligraphyBitmap
 
             val transformState = CalligraphyMotionEngine.evaluate(
                 frameIndex = idx,
