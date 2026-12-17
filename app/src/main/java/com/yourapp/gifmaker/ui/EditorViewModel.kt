@@ -271,7 +271,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
         val preview = FrameLayerComposer.composeFrame(
             FrameLayerComposer.ComposeRequest(
-                frameIndex = frameIndex,
+                frameIndex = safeIndex,
                 totalFrames = state.frameCount,
                 baseMediaFrame = src,
                 mirrorMode = state.mirrorMode,
@@ -325,8 +325,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     if (remainingNanos > 0L) delay((remainingNanos / 1_000_000L).coerceAtLeast(1L))
                 }
             } finally {
-                _uiState.update { it.copy(isPlayingPreview = false) }
-                previewPlaybackJob = null
+                if (currentCoroutineContext()[Job] === previewPlaybackJob) {
+                    previewPlaybackJob = null
+                    _uiState.update { it.copy(isPlayingPreview = false) }
+                }
             }
         }
     }
