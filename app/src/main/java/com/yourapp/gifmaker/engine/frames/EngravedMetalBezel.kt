@@ -19,10 +19,9 @@ class EngravedMetalBezel : BezelRenderer {
     override fun render(canvas: Canvas, uniforms: ShaderUniforms, effectiveThicknessPx: Float) {
         val cx = uniforms.centerX
         val cy = uniforms.centerY
-        val outer = uniforms.outerRadius
-        val thickness = effectiveThicknessPx.coerceIn(0f, outer - 1f)
-        val inner = (outer - thickness).coerceAtLeast(1f)
-        val band = (outer - inner).coerceAtLeast(1f)
+        val outerR = uniforms.outerRadius
+        val innerR = (outerR - effectiveThicknessPx).coerceAtLeast(1f)
+        val band = (outerR - innerR).coerceAtLeast(1f)
         val palette = uniforms.palette.ifEmpty { intArrayOf(Color.DKGRAY, Color.GRAY, Color.LTGRAY, Color.WHITE) }
         val dark = palette.first()
         val mid = palette[palette.size / 2]
@@ -30,8 +29,8 @@ class EngravedMetalBezel : BezelRenderer {
         val sharp = uniforms.chromeFinishMode == ChromeFinishMode.SHARP_POLISHED
         val ring = Path().apply {
             fillType = Path.FillType.EVEN_ODD
-            addCircle(cx, cy, outer, Path.Direction.CW)
-            addCircle(cx, cy, inner, Path.Direction.CCW)
+            addCircle(cx, cy, outerR, Path.Direction.CW)
+            addCircle(cx, cy, innerR, Path.Direction.CCW)
         }
         canvas.save()
         canvas.clipPath(ring)
@@ -41,7 +40,7 @@ class EngravedMetalBezel : BezelRenderer {
         else intArrayOf(shade(dark,.38f), mid, light, Color.WHITE, light, mid, shade(dark,.42f))
         val stops = FloatArray(colors.size) { it.toFloat() / (colors.size - 1).coerceAtLeast(1) }
         canvas.drawPaint(Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(cx-outer,cy-outer,cx+outer,cy+outer,colors,stops,Shader.TileMode.MIRROR)
+            shader = LinearGradient(cx-outerR,cy-outerR,cx+outerR,cy+outerR,colors,stops,Shader.TileMode.MIRROR)
         })
 
         val grooveWidth = (band*.34f).coerceIn(1f,4.8f)
@@ -57,8 +56,8 @@ class EngravedMetalBezel : BezelRenderer {
         })
 
         val angle = uniforms.lightAngleRad.toDouble()
-        val dx = cos(angle).toFloat()*outer
-        val dy = sin(angle).toFloat()*outer
+        val dx = cos(angle).toFloat()*outerR
+        val dy = sin(angle).toFloat()*outerR
         val slopeAlpha = ((if(sharp)178f else 128f)*uniforms.metallic).toInt().coerceIn(35,185)
         val slope = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             xfermode = PorterDuffXfermode(PorterDuff.Mode.MULTIPLY)
@@ -67,12 +66,12 @@ class EngravedMetalBezel : BezelRenderer {
                     Color.argb((slopeAlpha*.9f).toInt(),12,12,12)),
                 floatArrayOf(.05f,.52f,1f),Shader.TileMode.CLAMP)
         }
-        canvas.drawRect(cx-outer,cy-outer,cx+outer,cy+outer,slope)
+        canvas.drawRect(cx-outerR,cy-outerR,cx+outerR,cy+outerR,slope)
 
         val phase = uniforms.progress*2.0*PI*uniforms.liquidFlowSpeed
         val movingAngle = angle+sin(phase)*.38
-        val sx = cos(movingAngle).toFloat()*outer
-        val sy = sin(movingAngle).toFloat()*outer
+        val sx = cos(movingAngle).toFloat()*outerR
+        val sy = sin(movingAngle).toFloat()*outerR
         val spec = ((if(sharp)220f else 145f)*uniforms.specularIntensity*
             (.55f+.45f*uniforms.metallic)).toInt().coerceIn(25,225)
         val highlight = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -82,7 +81,7 @@ class EngravedMetalBezel : BezelRenderer {
                     Color.argb(spec,255,255,255),Color.TRANSPARENT),
                 floatArrayOf(.28f,.46f,.53f,.76f),Shader.TileMode.CLAMP)
         }
-        canvas.drawRect(cx-outer,cy-outer,cx+outer,cy+outer,highlight)
+        canvas.drawRect(cx-outerR,cy-outerR,cx+outerR,cy+outerR,highlight)
         val lip = (band*.13f).coerceIn(.75f,1.7f)
         canvas.drawCircle(cx,cy,outer-lip*.5f,Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb((spec*.82f).toInt().coerceIn(30,220),255,255,255)
