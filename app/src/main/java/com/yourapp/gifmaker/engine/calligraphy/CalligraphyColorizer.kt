@@ -33,7 +33,6 @@ object CalligraphyColorizer {
         val w = result.width
         val h = result.height
         val sharp = uniforms.chromeFinishMode == ChromeFinishMode.SHARP_POLISHED
-        val contrast = if (sharp) 1.42f + 0.38f * uniforms.metallic else 1.12f + 0.22f * uniforms.metallic
         val dark = uniforms.palette.firstOrNull() ?: Color.DKGRAY
         val bright = uniforms.palette.lastOrNull() ?: Color.WHITE
         val chrome = buildChromePalette(uniforms.palette, sharp)
