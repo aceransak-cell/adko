@@ -1,5 +1,10 @@
 package com.yourapp.gifmaker.model
 
+enum class ChromeFinishMode(val titleAr: String) {
+    SHARP_POLISHED("كروم مصقول حاد"),
+    SOFT_SATIN("كروم ناعم ساتاني")
+}
+
 object RenderConfig {
     // أبعاد اللوحة الدائرية
     const val CANVAS_SIZE = 320
