@@ -217,8 +217,39 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         refreshSinglePreview()
     }
 
+    private val maxCalligraphyOffset = RenderConfig.OUTER_RADIUS * 0.65f
+
+    fun setCalligraphyOffsetX(offsetX: Float) {
+        val clampedX = offsetX.coerceIn(-maxCalligraphyOffset, maxCalligraphyOffset)
+        _uiState.update { it.copy(calligraphyOffsetX = clampedX) }
+        refreshSinglePreview()
+    }
+
+    fun setCalligraphyOffsetY(offsetY: Float) {
+        val clampedY = offsetY.coerceIn(-maxCalligraphyOffset, maxCalligraphyOffset)
+        _uiState.update { it.copy(calligraphyOffsetY = clampedY) }
+        refreshSinglePreview()
+    }
+
+    fun nudgeCalligraphy(dx: Float, dy: Float) {
+        _uiState.update { state ->
+            state.copy(
+                calligraphyOffsetX = (state.calligraphyOffsetX + dx)
+                    .coerceIn(-maxCalligraphyOffset, maxCalligraphyOffset),
+                calligraphyOffsetY = (state.calligraphyOffsetY + dy)
+                    .coerceIn(-maxCalligraphyOffset, maxCalligraphyOffset)
+            )
+        }
+        refreshSinglePreview()
+    }
+
     fun setCalligraphyOffset(dx: Float, dy: Float) {
-        _uiState.update { it.copy(calligraphyOffsetX = dx, calligraphyOffsetY = dy) }
+        _uiState.update {
+            it.copy(
+                calligraphyOffsetX = dx.coerceIn(-maxCalligraphyOffset, maxCalligraphyOffset),
+                calligraphyOffsetY = dy.coerceIn(-maxCalligraphyOffset, maxCalligraphyOffset)
+            )
+        }
         refreshSinglePreview()
     }
 
