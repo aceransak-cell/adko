@@ -1,9 +1,11 @@
 package com.yourapp.gifmaker
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.material3.MaterialTheme
@@ -20,15 +22,35 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val videoPicker = rememberLauncherForActivityResult(
-                contract = ActivityResultContracts.GetContent()
+                contract = ActivityResultContracts.PickVisualMedia()
             ) { uri ->
-                if (uri != null) viewModel.onMediaPicked(uri, isVideo = true)
+                if (uri != null) {
+                    try {
+                        contentResolver.takePersistableUriPermission(
+                            uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                    } catch (_: SecurityException) {
+                    } catch (_: IllegalArgumentException) {
+                    }
+                    viewModel.onMediaPicked(uri, isVideo = true)
+                }
             }
 
             val imagePicker = rememberLauncherForActivityResult(
-                contract = ActivityResultContracts.GetContent()
+                contract = ActivityResultContracts.PickVisualMedia()
             ) { uri ->
-                if (uri != null) viewModel.onMediaPicked(uri, isVideo = false)
+                if (uri != null) {
+                    try {
+                        contentResolver.takePersistableUriPermission(
+                            uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                    } catch (_: SecurityException) {
+                    } catch (_: IllegalArgumentException) {
+                    }
+                    viewModel.onMediaPicked(uri, isVideo = false)
+                }
             }
 
             val calligraphyPicker = rememberLauncherForActivityResult(
@@ -41,8 +63,20 @@ class MainActivity : ComponentActivity() {
                 Surface {
                     EditorScreen(
                         viewModel = viewModel,
-                        onPickVideo = { videoPicker.launch("video/*") },
-                        onPickImage = { imagePicker.launch("image/*") },
+                        onPickVideo = {
+                            videoPicker.launch(
+                                PickVisualMediaRequest(
+                                    ActivityResultContracts.PickVisualMedia.VideoOnly
+                                )
+                            )
+                        },
+                        onPickImage = {
+                            imagePicker.launch(
+                                PickVisualMediaRequest(
+                                    ActivityResultContracts.PickVisualMedia.ImageOnly
+                                )
+                            )
+                        },
                         onPickCalligraphy = { calligraphyPicker.launch("image/*") }
                     )
                 }
