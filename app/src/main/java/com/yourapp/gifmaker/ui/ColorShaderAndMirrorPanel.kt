@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
+import com.yourapp.gifmaker.model.ChromeFinishMode
 import com.yourapp.gifmaker.model.MirrorMode
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -35,6 +36,7 @@ fun ColorShaderAndMirrorPanel(
     onMetallicChange: (Float) -> Unit,
     onSpecularChange: (Float) -> Unit,
     onLiquidBandChange: (Boolean) -> Unit,
+    onChromeFinishModeChange: (ChromeFinishMode) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val hsv = remember(state.baseColorArgb) {
@@ -63,6 +65,17 @@ fun ColorShaderAndMirrorPanel(
                 FilterChip(
                     selected = state.mirrorMode == mode,
                     onClick = { onMirrorModeChange(mode) },
+                    label = { Text(mode.titleAr) }
+                )
+            }
+        }
+
+        Text(text = "طابع الكروم واللمعان", style = MaterialTheme.typography.titleSmall)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            ChromeFinishMode.entries.forEach { mode ->
+                FilterChip(
+                    selected = state.chromeFinishMode == mode,
+                    onClick = { onChromeFinishModeChange(mode) },
                     label = { Text(mode.titleAr) }
                 )
             }
