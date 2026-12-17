@@ -10,6 +10,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -33,6 +34,8 @@ fun FrameAndMotionPanel(
     onCalligraphyOffsetYChange: (Float) -> Unit,
     onNudgeCalligraphy: (Float, Float) -> Unit,
     onResetCalligraphyPosition: () -> Unit,
+    onCalligraphyEngravedChange: (Boolean) -> Unit,
+    onResetDesignSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val maxOffset = RenderConfig.OUTER_RADIUS * 0.65f
@@ -61,6 +64,17 @@ fun FrameAndMotionPanel(
                     label = { Text(style.titleAr) }
                 )
             }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text("حفر داخلي للمخطوطة (Inner Emboss)", style = MaterialTheme.typography.bodyMedium)
+            Switch(checked = state.calligraphyEngraved, onCheckedChange = onCalligraphyEngravedChange)
+        }
+        OutlinedButton(onClick = onResetDesignSettings, modifier = Modifier.fillMaxWidth()) {
+            Text("إعادة ضبط إعدادات التصميم والحركة")
         }
 
         Text(text = "حركة الإطار", style = MaterialTheme.typography.titleSmall)
