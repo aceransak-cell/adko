@@ -8,6 +8,7 @@ import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.RenderEffect
+import android.graphics.RenderNode
 import android.graphics.Shader
 import android.os.Build
 import com.yourapp.gifmaker.model.RenderConfig
@@ -73,24 +74,33 @@ object BlurredMirrorEffect {
     }
 
     private fun createSoftBlurredBitmap(src: Bitmap, radius: Float): Bitmap {
-        val safeRadius = radius.coerceIn(4f, 35f)
+        val safeRadius = radius.coerceIn(1f, 35f)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val w = src.width
             val h = src.height
-            val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(out)
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                renderEffect = RenderEffect.createBlurEffect(
-                    safeRadius,
-                    safeRadius,
-                    Shader.TileMode.CLAMP
+            val renderNode = RenderNode("BlurredMirrorNode").apply {
+                setPosition(0, 0, w, h)
+                val recordingCanvas = beginRecording(w, h)
+                recordingCanvas.drawBitmap(src, 0f, 0f, null)
+                endRecording()
+                setRenderEffect(
+                    RenderEffect.createBlurEffect(
+                        safeRadius,
+                        safeRadius,
+                        Shader.TileMode.CLAMP
+                    )
                 )
             }
-            canvas.drawBitmap(src, 0f, 0f, paint)
-            return out
+            val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(out)
+            if (canvas.isHardwareAccelerated) {
+                canvas.drawRenderNode(renderNode)
+                return out
+            }
+            renderNode.discardDisplayList()
         }
 
-        // بديل سريع للأجهزة الأقدم من Android 12 عبر التصغير والتكبير المزدوج (Box/Tent Approximation)
+        // بديل متوافق مع جميع الإصدارات عبر التصغير والتكبير المزدوج
         val downW = (src.width / 8).coerceAtLeast(16)
         val downH = (src.height / 8).coerceAtLeast(16)
         val small = Bitmap.createScaledBitmap(src, downW, downH, true)
