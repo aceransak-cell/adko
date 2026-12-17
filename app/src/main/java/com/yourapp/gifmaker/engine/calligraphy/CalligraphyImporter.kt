@@ -13,7 +13,14 @@ import java.util.ArrayDeque
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sqrt
 
+/**
+ * Imports calligraphy while preserving existing alpha, removing only background
+ * connected to the image border, and trimming transparent margins.
+ *
+ * Processing is intentionally bounded to maxDim before allocating work arrays.
+ */
 object CalligraphyImporter {
 
     fun loadFromUri(
@@ -21,61 +28,73 @@ object CalligraphyImporter {
         uri: Uri,
         maxDim: Int = 220,
         autoRemoveEdgeBackground: Boolean = true,
-        tolerance: Int = 36
+        tolerance: Int = 34
     ): Bitmap? {
+        if (maxDim <= 0) return null
+
         var decoded: Bitmap? = null
         var fitted: Bitmap? = null
+        var keyed: Bitmap? = null
         try {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            context.contentResolver.openInputStream(uri)?.use { input ->
+            val boundsDecoded = context.contentResolver.openInputStream(uri)?.use { input ->
                 BitmapFactory.decodeStream(input, null, bounds)
-            } ?: return null
+            }
+            boundsDecoded?.recycleIfPossible()
 
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-            val sampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, maxDim, maxDim)
-            val options = BitmapFactory.Options().apply {
+
+            val sampleSize = calculateInSampleSize(
+                bounds.outWidth, bounds.outHeight, maxDim, maxDim
+            )
+            val decodeOptions = BitmapFactory.Options().apply {
                 inSampleSize = sampleSize
                 inPreferredConfig = Bitmap.Config.ARGB_8888
             }
             decoded = context.contentResolver.openInputStream(uri)?.use { input ->
-                BitmapFactory.decodeStream(input, null, options)
+                BitmapFactory.decodeStream(input, null, decodeOptions)
             } ?: return null
 
             fitted = fitWithinMaxDim(decoded!!, maxDim)
-            if (fitted !== decoded && decoded?.isRecycled == false) decoded?.recycle()
+            if (fitted !== decoded) decoded.recycleIfPossible()
             decoded = null
 
-            if (!autoRemoveEdgeBackground || hasTransparency(fitted!!)) {
-                val result = trimTransparentBounds(fitted!!)
-                if (result !== fitted && fitted?.isRecycled == false) fitted?.recycle()
-                fitted = null
-                return result
+            val input = fitted ?: return null
+            val result = if (!autoRemoveEdgeBackground || hasMeaningfulTransparency(input)) {
+                trimTransparentBounds(input)
+            } else {
+                keyed = removeConnectedEdgeBackgroundEdgeAware(input, tolerance)
+                trimTransparentBounds(keyed!!)
             }
 
-            val keyed = removeConnectedEdgeBackground(fitted!!, tolerance)
-            if (fitted?.isRecycled == false) fitted?.recycle()
+            if (result !== input) input.recycleIfPossible()
+            if (keyed != null && result !== keyed) keyed.recycleIfPossible()
             fitted = null
-            return trimTransparentBounds(keyed).also {
-                if (it !== keyed && !keyed.isRecycled) keyed.recycle()
-            }
+            keyed = null
+            return result
         } catch (_: Exception) {
             return null
         } finally {
-            decoded?.let { if (!it.isRecycled) it.recycle() }
-            fitted?.let { if (!it.isRecycled) it.recycle() }
+            decoded.recycleIfPossible()
+            fitted.recycleIfPossible()
+            keyed.recycleIfPossible()
         }
     }
 
     fun fitWithinMaxDim(source: Bitmap, maxDim: Int = 220): Bitmap {
+        require(maxDim > 0) { "maxDim must be positive" }
         val w = source.width
         val h = source.height
         if (w <= 0 || h <= 0) return source.copy(Bitmap.Config.ARGB_8888, true)
+
         val scale = min(maxDim.toFloat() / w, maxDim.toFloat() / h).coerceAtMost(1f)
         val targetW = max(1, (w * scale).toInt())
         val targetH = max(1, (h * scale).toInt())
+
         if (targetW == w && targetH == h && source.config == Bitmap.Config.ARGB_8888) {
             return source.copy(Bitmap.Config.ARGB_8888, true)
         }
+
         return Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888).also { out ->
             Canvas(out).drawBitmap(
                 source,
@@ -86,37 +105,96 @@ object CalligraphyImporter {
         }
     }
 
-    fun removeConnectedEdgeBackground(source: Bitmap, tolerance: Int = 36): Bitmap {
+    /**
+     * Treats an image as already transparent if a non-trivial number of pixels
+     * contain transparent or partially-transparent alpha. This avoids applying
+     * color keying to ordinary transparent PNG artwork.
+     */
+    fun hasMeaningfulTransparency(bitmap: Bitmap): Boolean {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w <= 0 || h <= 0) return false
+        val count = w.toLong() * h.toLong()
+        require(count <= Int.MAX_VALUE) { "Image is too large to inspect" }
+
+        val pixels = IntArray(count.toInt())
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+        var transparent = 0
+        var semiTransparent = 0
+        for (pixel in pixels) {
+            val alpha = Color.alpha(pixel)
+            if (alpha < 20) transparent++
+            else if (alpha < 245) semiTransparent++
+        }
+        val total = pixels.size.coerceAtLeast(1)
+        return transparent.toFloat() / total > 0.04f ||
+            semiTransparent.toFloat() / total > 0.03f
+    }
+
+    /**
+     * Backward-compatible entry point retained for existing callers.
+     */
+    fun removeConnectedEdgeBackground(source: Bitmap, tolerance: Int = 34): Bitmap =
+        removeConnectedEdgeBackgroundEdgeAware(source, tolerance)
+
+    /**
+     * Removes only border-connected background pixels. A local gradient estimate
+     * reduces removal tolerance at strong edges to protect thin calligraphy strokes.
+     */
+    fun removeConnectedEdgeBackgroundEdgeAware(
+        source: Bitmap,
+        tolerance: Int = 34
+    ): Bitmap {
         val w = source.width
         val h = source.height
-        if (w <= 0 || h <= 0) return source.copy(Bitmap.Config.ARGB_8888, true)
+        if (w <= 2 || h <= 2) return source.copy(Bitmap.Config.ARGB_8888, true)
+
         val count = w.toLong() * h.toLong()
         require(count <= Int.MAX_VALUE) { "Image is too large to process" }
         val pixels = IntArray(count.toInt())
         source.getPixels(pixels, 0, w, 0, 0, w, h)
-        val bg = sampleBorderColor(pixels, w, h)
-        val br = Color.red(bg)
-        val bgc = Color.green(bg)
-        val bb = Color.blue(bg)
+
+        val edgeStrength = FloatArray(pixels.size)
+        for (y in 1 until h - 1) {
+            val row = y * w
+            for (x in 1 until w - 1) {
+                val index = row + x
+                val gx = colorDistance(pixels[index - 1], pixels[index + 1]) * 0.5f
+                val gy = colorDistance(pixels[index - w], pixels[index + w]) * 0.5f
+                edgeStrength[index] = sqrt(gx * gx + gy * gy)
+            }
+        }
+
+        val background = sampleBorderColor(pixels, w, h)
+        val bgR = Color.red(background)
+        val bgG = Color.green(background)
+        val bgB = Color.blue(background)
+        val safeTolerance = tolerance.coerceIn(0, 128)
         val visited = BooleanArray(pixels.size)
         val queue = ArrayDeque<Int>()
 
-        fun isBackground(c: Int): Boolean {
-            if (Color.alpha(c) < 12) return true
+        fun isBackground(index: Int): Boolean {
+            val pixel = pixels[index]
+            if (Color.alpha(pixel) < 10) return true
             val distance = max(
-                abs(Color.red(c) - br),
-                max(abs(Color.green(c) - bgc), abs(Color.blue(c) - bb))
+                abs(Color.red(pixel) - bgR),
+                max(abs(Color.green(pixel) - bgG), abs(Color.blue(pixel) - bgB))
             )
-            return distance <= tolerance.coerceIn(0, 128)
+            val effectiveTolerance =
+                if (edgeStrength[index] > 42f) (safeTolerance * 0.45f).toInt()
+                else safeTolerance
+            return distance <= effectiveTolerance
         }
+
         fun enqueue(x: Int, y: Int) {
             if (x !in 0 until w || y !in 0 until h) return
             val index = y * w + x
-            if (!visited[index] && isBackground(pixels[index])) {
+            if (!visited[index] && isBackground(index)) {
                 visited[index] = true
                 queue.addLast(index)
             }
         }
+
         for (x in 0 until w) {
             enqueue(x, 0)
             enqueue(x, h - 1)
@@ -125,6 +203,7 @@ object CalligraphyImporter {
             enqueue(0, y)
             enqueue(w - 1, y)
         }
+
         while (queue.isNotEmpty()) {
             val index = queue.removeFirst()
             pixels[index] = Color.TRANSPARENT
@@ -136,49 +215,63 @@ object CalligraphyImporter {
             enqueue(x, y + 1)
         }
 
-        // إزالة هالة لون الخلفية من حافة الأجسام المتبقية دون تفريغ التجاويف المغلقة.
-        val featherLimit = (tolerance.coerceIn(0, 128) * 2).coerceAtLeast(24)
+        // Feather only the first surviving pixel layer beside removed background.
+        // Read from the completed mask so the result does not depend on scan order.
         val output = pixels.copyOf()
+        val featherSpan = max(18f, safeTolerance * 1.6f)
         for (y in 0 until h) {
+            val row = y * w
             for (x in 0 until w) {
-                val i = y * w + x
-                val c = pixels[i]
-                if (Color.alpha(c) == 0) continue
-                val edge = (x > 0 && Color.alpha(pixels[i - 1]) == 0) ||
-                    (x + 1 < w && Color.alpha(pixels[i + 1]) == 0) ||
-                    (y > 0 && Color.alpha(pixels[i - w]) == 0) ||
-                    (y + 1 < h && Color.alpha(pixels[i + w]) == 0)
-                if (edge) {
+                val index = row + x
+                val pixel = pixels[index]
+                val alpha = Color.alpha(pixel)
+                if (alpha == 0) continue
+
+                val adjacentToRemoved =
+                    (x > 0 && Color.alpha(pixels[index - 1]) == 0) ||
+                    (x + 1 < w && Color.alpha(pixels[index + 1]) == 0) ||
+                    (y > 0 && Color.alpha(pixels[index - w]) == 0) ||
+                    (y + 1 < h && Color.alpha(pixels[index + w]) == 0)
+
+                if (adjacentToRemoved) {
                     val distance = max(
-                        abs(Color.red(c) - br),
-                        max(abs(Color.green(c) - bgc), abs(Color.blue(c) - bb))
-                    )
-                    if (distance < featherLimit) {
-                        val alphaFactor = ((distance - tolerance * 0.35f) /
-                            (featherLimit - tolerance * 0.35f).coerceAtLeast(1f)).coerceIn(0f, 1f)
-                        output[i] = Color.argb(
-                            (Color.alpha(c) * alphaFactor).toInt(),
-                            Color.red(c), Color.green(c), Color.blue(c)
+                        abs(Color.red(pixel) - bgR),
+                        max(abs(Color.green(pixel) - bgG), abs(Color.blue(pixel) - bgB))
+                    ).toFloat()
+                    if (distance < featherSpan) {
+                        val factor = (distance / featherSpan).coerceIn(0.15f, 1f)
+                        output[index] = Color.argb(
+                            (alpha * factor).toInt().coerceIn(0, 255),
+                            Color.red(pixel),
+                            Color.green(pixel),
+                            Color.blue(pixel)
                         )
                     }
                 }
             }
         }
+
         return Bitmap.createBitmap(output, w, h, Bitmap.Config.ARGB_8888)
     }
 
     fun trimTransparentBounds(source: Bitmap): Bitmap {
         val w = source.width
         val h = source.height
-        val pixels = IntArray(w * h)
+        if (w <= 0 || h <= 0) return source.copy(Bitmap.Config.ARGB_8888, true)
+
+        val count = w.toLong() * h.toLong()
+        require(count <= Int.MAX_VALUE) { "Image is too large to trim" }
+        val pixels = IntArray(count.toInt())
         source.getPixels(pixels, 0, w, 0, 0, w, h)
+
         var minX = w
         var minY = h
         var maxX = -1
         var maxY = -1
         for (y in 0 until h) {
+            val row = y * w
             for (x in 0 until w) {
-                if (Color.alpha(pixels[y * w + x]) > 12) {
+                if (Color.alpha(pixels[row + x]) > 14) {
                     minX = min(minX, x)
                     minY = min(minY, y)
                     maxX = max(maxX, x)
@@ -186,53 +279,78 @@ object CalligraphyImporter {
                 }
             }
         }
-        if (maxX < minX || maxY < minY) return source.copy(Bitmap.Config.ARGB_8888, true)
-        val pad = 2
-        val left = max(0, minX - pad)
-        val top = max(0, minY - pad)
-        val right = min(w, maxX + pad + 1)
-        val bottom = min(h, maxY + pad + 1)
+
+        if (maxX < minX || maxY < minY) {
+            return source.copy(Bitmap.Config.ARGB_8888, true)
+        }
+
+        val padding = 2
+        val left = max(0, minX - padding)
+        val top = max(0, minY - padding)
+        val right = min(w, maxX + 1 + padding)
+        val bottom = min(h, maxY + 1 + padding)
         return Bitmap.createBitmap(source, left, top, right - left, bottom - top)
     }
 
-    private fun hasTransparency(bitmap: Bitmap): Boolean {
-        val w = bitmap.width
-        val h = bitmap.height
-        val pixels = IntArray(w * h)
-        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
-        return pixels.any { Color.alpha(it) < 255 }
+    private fun colorDistance(a: Int, b: Int): Float {
+        val dr = (Color.red(a) - Color.red(b)).toFloat()
+        val dg = (Color.green(a) - Color.green(b)).toFloat()
+        val db = (Color.blue(a) - Color.blue(b)).toFloat()
+        return sqrt(dr * dr + dg * dg + db * db)
     }
 
     private fun sampleBorderColor(pixels: IntArray, w: Int, h: Int): Int {
-        val samples = ArrayList<Int>(2 * w + 2 * h)
+        var redSum = 0L
+        var greenSum = 0L
+        var blueSum = 0L
+        var count = 0L
+
         for (x in 0 until w) {
-            samples.add(pixels[x])
-            samples.add(pixels[(h - 1) * w + x])
+            val top = pixels[x]
+            val bottom = pixels[(h - 1) * w + x]
+            redSum += Color.red(top) + Color.red(bottom)
+            greenSum += Color.green(top) + Color.green(bottom)
+            blueSum += Color.blue(top) + Color.blue(bottom)
+            count += 2
         }
         for (y in 1 until h - 1) {
-            samples.add(pixels[y * w])
-            samples.add(pixels[y * w + w - 1])
+            val left = pixels[y * w]
+            val right = pixels[y * w + w - 1]
+            redSum += Color.red(left) + Color.red(right)
+            greenSum += Color.green(left) + Color.green(right)
+            blueSum += Color.blue(left) + Color.blue(right)
+            count += 2
         }
-        val opaque = samples.filter { Color.alpha(it) >= 12 }
-        if (opaque.isEmpty()) return Color.TRANSPARENT
-        fun median(selector: (Int) -> Int): Int {
-            val values = opaque.map(selector).sorted()
-            return values[values.size / 2]
-        }
+
+        if (count == 0L) return Color.BLACK
         return Color.rgb(
-            median { Color.red(it) },
-            median { Color.green(it) },
-            median { Color.blue(it) }
+            (redSum / count).toInt(),
+            (greenSum / count).toInt(),
+            (blueSum / count).toInt()
         )
     }
 
-    private fun calculateInSampleSize(width: Int, height: Int, reqW: Int, reqH: Int): Int {
-        var sample = 1
-        if (height > reqH || width > reqW) {
-            val halfH = height / 2
-            val halfW = width / 2
-            while ((halfH / sample) >= reqH && (halfW / sample) >= reqW) sample *= 2
+    private fun calculateInSampleSize(
+        width: Int,
+        height: Int,
+        requestedWidth: Int,
+        requestedHeight: Int
+    ): Int {
+        var sampleSize = 1
+        if (height > requestedHeight || width > requestedWidth) {
+            val halfHeight = height / 2
+            val halfWidth = width / 2
+            while (
+                (halfHeight / sampleSize) >= requestedHeight &&
+                (halfWidth / sampleSize) >= requestedWidth
+            ) {
+                sampleSize *= 2
+            }
         }
-        return sample.coerceAtLeast(1)
+        return sampleSize.coerceAtLeast(1)
+    }
+
+    private fun Bitmap?.recycleIfPossible() {
+        if (this != null && !isRecycled) recycle()
     }
 }
