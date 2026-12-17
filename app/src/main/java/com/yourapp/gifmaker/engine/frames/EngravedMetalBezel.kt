@@ -20,7 +20,8 @@ class EngravedMetalBezel : BezelRenderer {
         val cx = uniforms.centerX
         val cy = uniforms.centerY
         val outer = uniforms.outerRadius
-        val inner = innerRadius(uniforms, effectiveThicknessPx)
+        val thickness = effectiveThicknessPx.coerceIn(0f, outer - 1f)
+        val inner = (outer - thickness).coerceAtLeast(1f)
         val band = (outer - inner).coerceAtLeast(1f)
         val palette = uniforms.palette.ifEmpty { intArrayOf(Color.DKGRAY, Color.GRAY, Color.LTGRAY, Color.WHITE) }
         val dark = palette.first()
