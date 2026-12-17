@@ -6,6 +6,7 @@ import com.yourapp.gifmaker.model.RenderConfig
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.OutputStream
+import java.util.LinkedHashSet
 import kotlin.math.max
 import kotlin.math.min
 
@@ -140,40 +141,55 @@ class GifEncoderEngine {
      * يبني لوحة ألوان من 256 لوناً بالضبط (MANDATORY_COLOR_COUNT = 256)
      */
     fun buildMandatory256Palette(frames: List<Bitmap>): IntArray {
-        val targetCount = RenderConfig.MANDATORY_COLOR_COUNT // 256
-        val counts = HashMap<Int, Int>(4096)
+        val targetCount = RenderConfig.MANDATORY_COLOR_COUNT
+        require(targetCount == 256) { "GIF global palette must contain exactly 256 entries." }
 
-        for (bmp in frames) {
-            val step = max(1, (bmp.width * bmp.height) / 16000)
-            for (y in 0 until bmp.height step max(1, (step / 4).coerceAtLeast(1))) {
-                for (x in 0 until bmp.width step 2) {
-                    val c = bmp.getPixel(x, y)
-                    // تكميم مبدئي 5-5-5 لتجميع الألوان المتقاربة ثم إكمال الـ 256
-                    val q = Color.rgb(
-                        (Color.red(c) ushr 3) shl 3,
-                        (Color.green(c) ushr 3) shl 3,
-                        (Color.blue(c) ushr 3) shl 3
+        // Reserve 48 neutral chrome values across the full luminance range.
+        // The remaining entries are selected from the actual rendered frames.
+        val selected = LinkedHashSet<Int>(targetCount)
+        for (i in 0 until 48) {
+            val value = (i * 255 / 47).coerceIn(0, 255)
+            selected.add(Color.rgb(value, value, value))
+        }
+
+        val counts = HashMap<Int, Int>(8192)
+        for (bitmap in frames) {
+            if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) continue
+            val width = bitmap.width
+            val height = bitmap.height
+            val pixels = IntArray(width * height)
+            bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+
+            // 2x2 spatial sampling keeps the histogram bounded while covering every frame.
+            for (y in 0 until height step 2) {
+                val row = y * width
+                for (x in 0 until width step 2) {
+                    val color = pixels[row + x]
+                    val quantized = Color.rgb(
+                        (Color.red(color) ushr 3) shl 3,
+                        (Color.green(color) ushr 3) shl 3,
+                        (Color.blue(color) ushr 3) shl 3
                     )
-                    counts[q] = (counts[q] ?: 0) + 1
+                    counts[quantized] = (counts[quantized] ?: 0) + 1
                 }
             }
         }
 
-        val sorted = counts.entries
+        counts.entries
+            .asSequence()
             .sortedByDescending { it.value }
-            .map { it.key }
-            .take(targetCount)
-
-        val result = IntArray(targetCount) { idx ->
-            if (idx < sorted.size) {
-                sorted[idx]
-            } else {
-                // إكمال بقية الخانات حتى 256 لوناً متوازناً لضمان وجود 256 مدخلاً دائماً
-                val v = ((idx * 255) / (targetCount - 1)).coerceIn(0, 255)
-                Color.rgb(v, v, v)
+            .forEach { entry ->
+                if (selected.size < targetCount) selected.add(entry.key)
             }
+
+        // Deterministic fallback for unusually flat inputs; always produce 256 entries.
+        var fallback = 0
+        while (selected.size < targetCount) {
+            val value = fallback++ and 0xFF
+            selected.add(Color.rgb(value, value, value))
         }
-        return result
+
+        return selected.take(targetCount).toIntArray()
     }
 
     private fun mapBitmapTo256Palette(
