@@ -1,6 +1,7 @@
 package com.yourapp.gifmaker.engine.pipeline
 
 import android.graphics.Bitmap
+import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
@@ -151,11 +152,23 @@ object FrameLayerComposer {
                 postRotate(transformState.rotationDeg)
                 postTranslate(drawCenterX, drawCenterY)
             }
-            // Soft offset shadow plus a restrained upper-left rim highlight.
-            val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                setShadowLayer(3.2f, 2.2f, 2.8f, Color.argb(150, 0, 0, 0))
+            // Build a genuinely blurred alpha silhouette, then tint and offset it.
+            val shadowOffset = IntArray(2)
+            val shadowMaskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                maskFilter = BlurMaskFilter(3.4f, BlurMaskFilter.Blur.NORMAL)
             }
-            canvas.drawBitmap(styledCalligraphy, matrix, shadowPaint)
+            val shadowAlpha = styledCalligraphy.extractAlpha(shadowMaskPaint, shadowOffset)
+            val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                colorFilter = android.graphics.PorterDuffColorFilter(
+                    Color.argb(142, 0, 0, 0),
+                    android.graphics.PorterDuff.Mode.SRC_IN
+                )
+            }
+            val shadowMatrix = Matrix(matrix).apply {
+                postTranslate(shadowOffset[0] + 2.4f, shadowOffset[1] + 3.0f)
+            }
+            canvas.drawBitmap(shadowAlpha, shadowMatrix, shadowPaint)
+            if (!shadowAlpha.isRecycled) shadowAlpha.recycle()
 
             val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
                 colorFilter = android.graphics.PorterDuffColorFilter(
