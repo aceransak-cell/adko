@@ -21,8 +21,7 @@ class SmoothChromeBezel : BezelRenderer {
         val cx = uniforms.centerX
         val cy = uniforms.centerY
         val outerR = uniforms.outerRadius
-        val thickness = effectiveThicknessPx.coerceIn(0f, outerR - 1f)
-        val innerR = (outerR - thickness).coerceAtLeast(1f)
+        val innerR = (outerR - effectiveThicknessPx).coerceAtLeast(1f)
         val band = (outerR - innerR).coerceAtLeast(1f)
         val palette = uniforms.palette.ifEmpty { intArrayOf(Color.DKGRAY, Color.GRAY, Color.LTGRAY, Color.WHITE) }
         fun shade(color: Int, factor: Float) = Color.rgb(
