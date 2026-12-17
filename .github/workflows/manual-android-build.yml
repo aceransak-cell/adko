@@ -1,0 +1,75 @@
+name: Manual Android Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_unit_tests:
+        description: "Run unit tests before assembling the debug APK"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: manual-android-build-\${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Validate and build debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate Android project structure
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=0
+          for file in settings.gradle.kts build.gradle.kts app/build.gradle.kts app/src/main/AndroidManifest.xml; do
+            if [[ ! -f "$file" ]]; then
+              echo "::error file=$file::Required Android project file is missing: $file"
+              missing=1
+            fi
+          done
+          if [[ "$missing" -ne 0 ]]; then
+            echo "The repository currently contains source files, but is not yet a complete Gradle Android project."
+            echo "Add the missing Gradle root configuration and Android manifest, then rerun this workflow."
+            exit 1
+          fi
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Show toolchain versions
+        run: |
+          java -version
+          gradle --version
+
+      - name: Run unit tests
+        if: \${{ inputs.run_unit_tests }}
+        run: gradle --no-daemon :app:testDebugUnitTest
+
+      - name: Assemble debug APK
+        run: gradle --no-daemon :app:assembleDebug
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: adko-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
