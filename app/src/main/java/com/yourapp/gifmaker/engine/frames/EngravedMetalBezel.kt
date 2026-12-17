@@ -44,12 +44,12 @@ class EngravedMetalBezel : BezelRenderer {
         })
 
         val grooveWidth = (band*.34f).coerceIn(1f,4.8f)
-        canvas.drawCircle(cx,cy,inner+grooveWidth*.42f,Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        canvas.drawCircle(cx,cy,innerR+grooveWidth*.42f,Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(if(sharp)232 else 180,0,0,0)
             style = Paint.Style.STROKE
             strokeWidth = grooveWidth
         })
-        canvas.drawCircle(cx,cy,inner+.45f,Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        canvas.drawCircle(cx,cy,innerR+.45f,Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(230,0,0,0)
             style = Paint.Style.STROKE
             strokeWidth = if(sharp)1.35f else .9f
@@ -83,7 +83,7 @@ class EngravedMetalBezel : BezelRenderer {
         }
         canvas.drawRect(cx-outerR,cy-outerR,cx+outerR,cy+outerR,highlight)
         val lip = (band*.13f).coerceIn(.75f,1.7f)
-        canvas.drawCircle(cx,cy,outer-lip*.5f,Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        canvas.drawCircle(cx,cy,outerR-lip*.5f,Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb((spec*.82f).toInt().coerceIn(30,220),255,255,255)
             style = Paint.Style.STROKE
             strokeWidth = lip
