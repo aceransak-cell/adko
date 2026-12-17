@@ -205,14 +205,14 @@ class GifEncoderEngine {
         val rBuf = IntArray(w * h)
         val gBuf = IntArray(w * h)
         val bBuf = IntArray(w * h)
+        val sourcePixels = IntArray(w * h)
+        bitmap.getPixels(sourcePixels, 0, w, 0, 0, w, h)
 
         for (i in 0 until w * h) {
-            val x = i % w
-            val y = i / w
-            val c = bitmap.getPixel(x, y)
-            rBuf[i] = Color.red(c)
-            gBuf[i] = Color.green(c)
-            bBuf[i] = Color.blue(c)
+            val color = sourcePixels[i]
+            rBuf[i] = Color.red(color)
+            gBuf[i] = Color.green(color)
+            bBuf[i] = Color.blue(color)
         }
 
         val bayer4 = arrayOf(
