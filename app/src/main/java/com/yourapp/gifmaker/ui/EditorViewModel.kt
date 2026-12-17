@@ -27,6 +27,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
 class EditorViewModel(application: Application) : AndroidViewModel(application) {
@@ -36,6 +39,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     private var sourceFrames: List<Bitmap> = emptyList()
     private var exportJob: Job? = null
+    private var previewPlaybackJob: Job? = null
 
     init {
         val defaultFrame = Bitmap.createBitmap(
@@ -48,6 +52,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun onMediaPicked(uri: Uri, isVideo: Boolean) {
+        stopPreviewPlayback()
         if (_uiState.value.isRendering) return
 
         val requestState = _uiState.value
@@ -133,6 +138,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun onCalligraphyPicked(uri: Uri) {
+        stopPreviewPlayback()
         viewModelScope.launch {
             val loaded = CalligraphyImporter.loadFromUri(getApplication(), uri, maxDim = 210)
             if (loaded != null) {
@@ -253,9 +259,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         refreshSinglePreview()
     }
 
-    fun refreshSinglePreview(frameIndex: Int = 0) {
+    fun refreshSinglePreview(frameIndex: Int = _uiState.value.previewFrameIndex) {
         val state = _uiState.value
-        val src = sourceFrames.firstOrNull() ?: return
+        val safeIndex = frameIndex.coerceIn(0, state.frameCount.coerceAtLeast(1) - 1)
+        val src = sourceFrames.getOrNull(safeIndex) ?: sourceFrames.firstOrNull() ?: return
         val palette = SmartGradientPalette.generate(
             baseColor = state.baseColorArgb,
             colorCount = state.gradientColorCount,
@@ -290,13 +297,49 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         )
 
         val old = _uiState.value.previewBitmap
-        _uiState.update { it.copy(previewBitmap = preview) }
+        _uiState.update { it.copy(previewBitmap = preview, previewFrameIndex = safeIndex) }
         if (old != null && old !== preview && !old.isRecycled) {
             old.recycle()
         }
     }
 
+    fun togglePreviewPlayback() {
+        if (_uiState.value.isPlayingPreview) stopPreviewPlayback() else startPreviewPlayback()
+    }
+
+    fun startPreviewPlayback() {
+        if (_uiState.value.isRendering || _uiState.value.isPlayingPreview) return
+        previewPlaybackJob?.cancel()
+        _uiState.update { it.copy(isPlayingPreview = true) }
+
+        previewPlaybackJob = viewModelScope.launch {
+            val intervalNanos = 1_000_000_000L / _uiState.value.fps.coerceAtLeast(1).toLong()
+            try {
+                while (currentCoroutineContext().isActive && _uiState.value.isPlayingPreview) {
+                    val tickStart = System.nanoTime()
+                    val state = _uiState.value
+                    val total = state.frameCount.coerceAtLeast(1)
+                    val nextIndex = (state.previewFrameIndex + 1) % total
+                    refreshSinglePreview(frameIndex = nextIndex)
+                    val remainingNanos = (intervalNanos - (System.nanoTime() - tickStart)).coerceAtLeast(0L)
+                    if (remainingNanos > 0L) delay((remainingNanos / 1_000_000L).coerceAtLeast(1L))
+                }
+            } finally {
+                _uiState.update { it.copy(isPlayingPreview = false) }
+                previewPlaybackJob = null
+            }
+        }
+    }
+
+    fun stopPreviewPlayback() {
+        previewPlaybackJob?.cancel()
+        previewPlaybackJob = null
+        if (_uiState.value.isPlayingPreview) {
+            _uiState.update { it.copy(isPlayingPreview = false) }
+        }
+    }
     fun exportGif() {
+        stopPreviewPlayback()
         if (_uiState.value.isRendering) return
         exportJob?.cancel()
         exportJob = viewModelScope.launch {
@@ -381,6 +424,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     override fun onCleared() {
+        stopPreviewPlayback()
         super.onCleared()
         BatchRenderManager.recycleFrames(sourceFrames)
         _uiState.value.previewBitmap?.let { if (!it.isRecycled) it.recycle() }
