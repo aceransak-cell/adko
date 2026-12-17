@@ -244,29 +244,86 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         stopPreviewPlayback()
         if (_uiState.value.isRendering) return
 
+        _uiState.update {
+            it.copy(
+                isRendering = true,
+                progressText = "جاري معالجة المخطوطة...",
+                statusMessage = null
+            )
+        }
+
         viewModelScope.launch {
-            val loaded = withContext(Dispatchers.IO) {
-                CalligraphyImporter.loadFromUri(getApplication(), uri, maxDim = 210)
-            } ?: return@launch
+            var loaded: Bitmap? = null
+            try {
+                loaded = withContext(Dispatchers.IO) {
+                    CalligraphyImporter.loadFromUri(
+                        context = getApplication<Application>(),
+                        uri = uri,
+                        maxDim = 210
+                    )
+                } ?: throw IllegalArgumentException("تعذر فك ترميز صورة المخطوطة أو أن الملف غير مدعوم.")
 
-            // An export may have started while decoding was in progress.
-            if (_uiState.value.isRendering) {
-                if (!loaded.isRecycled) loaded.recycle()
-                return@launch
-            }
+                if (loaded.isRecycled) {
+                    throw IllegalStateException("تم تحرير صورة المخطوطة أثناء الاستيراد.")
+                }
 
-            val oldCalligraphy = _uiState.value.calligraphyBitmap
-            clearStylizedCalligraphyCache()
-            _uiState.update {
-                it.copy(
-                    calligraphyBitmap = loaded,
-                    statusMessage = "تم استيراد المخطوطة بنجاح"
-                )
+                // Re-check because another render/export request may have started
+                // while the content resolver was decoding the selected URI.
+                if (!_uiState.value.isRendering) {
+                    throw CancellationException("تم إلغاء استيراد المخطوطة.")
+                }
+
+                clearStylizedCalligraphyCache()
+                _uiState.update {
+                    it.copy(
+                        calligraphyBitmap = loaded,
+                        isRendering = false,
+                        progressText = "",
+                        statusMessage = "تم استيراد المخطوطة بنجاح"
+                    )
+                }
+
+                // The old bitmap may still be referenced by a Compose draw pass.
+                // Do not recycle it here; allow it to become unreachable naturally.
+                loaded = null
+
+                try {
+                    refreshSinglePreview(frameIndex = _uiState.value.previewFrameIndex)
+                } catch (previewError: OutOfMemoryError) {
+                    _uiState.update {
+                        it.copy(statusMessage = "تم استيراد المخطوطة، لكن تعذّر تحديث المعاينة لنقص الذاكرة.")
+                    }
+                } catch (previewError: Exception) {
+                    _uiState.update {
+                        it.copy(statusMessage = "تم استيراد المخطوطة، لكن تعذّر تحديث المعاينة: ${previewError.localizedMessage ?: "خطأ غير معروف"}")
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                _uiState.update {
+                    it.copy(isRendering = false, progressText = "", statusMessage = "تم إلغاء استيراد المخطوطة")
+                }
+                throw cancelled
+            } catch (memoryError: OutOfMemoryError) {
+                _uiState.update {
+                    it.copy(
+                        isRendering = false,
+                        progressText = "",
+                        statusMessage = "نفدت الذاكرة أثناء استيراد المخطوطة. أغلق التطبيقات الأخرى وحاول مجدداً."
+                    )
+                }
+            } catch (error: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isRendering = false,
+                        progressText = "",
+                        statusMessage = "فشل استيراد المخطوطة: ${error.localizedMessage ?: error::class.simpleName ?: "خطأ غير معروف"}"
+                    )
+                }
+            } finally {
+                loaded?.let { bitmap ->
+                    if (!bitmap.isRecycled) bitmap.recycle()
+                }
             }
-            if (oldCalligraphy != null && oldCalligraphy !== loaded && !oldCalligraphy.isRecycled) {
-                oldCalligraphy.recycle()
-            }
-            refreshSinglePreview(frameIndex = _uiState.value.previewFrameIndex)
         }
     }
 
