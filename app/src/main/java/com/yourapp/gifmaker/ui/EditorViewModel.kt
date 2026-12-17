@@ -99,7 +99,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val safeTotal = state.frameCount.coerceAtLeast(1)
         val index = frameIndex.coerceIn(0, safeTotal - 1)
         stylizedCalligraphyCache[index]?.let { cached ->
-            if (!cached.isRecycled) return cached
+            if (!cached.isRecycled) {
+                // Return a short-lived draw copy so cache invalidation can never recycle
+                // a bitmap that FrameLayerComposer is currently using.
+                return cached.copy(Bitmap.Config.ARGB_8888, false)
+            }
         }
 
         val motion = FrameMotionEngine.evaluate(
@@ -132,7 +136,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             applyLiquidReflection = state.applyLiquidToCalligraphy && state.enableLiquidMetalBand
         )
         stylizedCalligraphyCache[index] = styled
-        return styled
+        return styled.copy(Bitmap.Config.ARGB_8888, false)
     }
 
     init {
@@ -377,6 +381,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 baseBezelAngleDeg = state.bezelBaseAngleDeg,
                 calligraphyBitmap = state.calligraphyBitmap,
                 preStyledCalligraphyBitmap = cachedCalligraphy,
+                recyclePreStyledCalligraphyBitmap = cachedCalligraphy != null,
                 calligraphyMotionPreset = state.calligraphyMotionPreset,
                 calligraphyOffsetX = state.calligraphyOffsetX,
                 calligraphyOffsetY = state.calligraphyOffsetY,
@@ -472,6 +477,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         baseBezelAngleDeg = state.bezelBaseAngleDeg,
                         calligraphyBitmap = state.calligraphyBitmap,
                         preStyledCalligraphyBitmap = getOrBuildStylizedCalligraphy(state, idx, palette),
+                        recyclePreStyledCalligraphyBitmap = state.calligraphyBitmap != null,
                         calligraphyMotionPreset = state.calligraphyMotionPreset,
                         calligraphyOffsetX = state.calligraphyOffsetX,
                         calligraphyOffsetY = state.calligraphyOffsetY,
