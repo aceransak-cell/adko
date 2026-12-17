@@ -184,7 +184,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setBaseColor(colorArgb: Int) {
         _uiState.update { it.copy(baseColorArgb = colorArgb) }
-        refreshSinglePreview()
+        refreshSinglePreview(_uiState.value.previewFrameIndex)
     }
 
     fun setGradientColorCount(count: Int) {
