@@ -4,9 +4,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,8 +29,15 @@ fun FrameAndMotionPanel(
     onCalligraphyMotionChange: (CalligraphyMotionPreset) -> Unit,
     onCalligraphyRotationChange: (Float) -> Unit,
     onCalligraphyScaleChange: (Float) -> Unit,
+    onCalligraphyOffsetXChange: (Float) -> Unit,
+    onCalligraphyOffsetYChange: (Float) -> Unit,
+    onNudgeCalligraphy: (Float, Float) -> Unit,
+    onResetCalligraphyPosition: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val maxOffset = RenderConfig.OUTER_RADIUS * 0.65f
+    val stepPx = 6f
+
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -65,7 +74,7 @@ fun FrameAndMotionPanel(
             }
         }
 
-        Text(text = "دوران وحركة المخطوطة", style = MaterialTheme.typography.titleSmall)
+        Text(text = "حركة المخطوطة", style = MaterialTheme.typography.titleSmall)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             CalligraphyMotionPreset.entries.forEach { preset ->
                 FilterChip(
@@ -77,6 +86,51 @@ fun FrameAndMotionPanel(
         }
 
         Text(
+            text = "موقع المخطوطة: أفقي ${state.calligraphyOffsetX.toInt()} px | رأسي ${state.calligraphyOffsetY.toInt()} px",
+            style = MaterialTheme.typography.bodySmall
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            OutlinedButton(onClick = { onNudgeCalligraphy(-stepPx, 0f) }, modifier = Modifier.weight(1f)) {
+                Text("يسار")
+            }
+            OutlinedButton(onClick = { onNudgeCalligraphy(stepPx, 0f) }, modifier = Modifier.weight(1f)) {
+                Text("يمين")
+            }
+            OutlinedButton(onClick = { onNudgeCalligraphy(0f, -stepPx) }, modifier = Modifier.weight(1f)) {
+                Text("أعلى")
+            }
+            OutlinedButton(onClick = { onNudgeCalligraphy(0f, stepPx) }, modifier = Modifier.weight(1f)) {
+                Text("أسفل")
+            }
+        }
+        OutlinedButton(
+            onClick = onResetCalligraphyPosition,
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("إعادة التوسيط") }
+
+        Text(
+            text = "الإزاحة الأفقية (يسار / يمين): ${state.calligraphyOffsetX.toInt()} px",
+            style = MaterialTheme.typography.bodySmall
+        )
+        Slider(
+            value = state.calligraphyOffsetX.coerceIn(-maxOffset, maxOffset),
+            onValueChange = onCalligraphyOffsetXChange,
+            valueRange = -maxOffset..maxOffset
+        )
+        Text(
+            text = "الإزاحة الرأسية (أعلى / أسفل): ${state.calligraphyOffsetY.toInt()} px",
+            style = MaterialTheme.typography.bodySmall
+        )
+        Slider(
+            value = state.calligraphyOffsetY.coerceIn(-maxOffset, maxOffset),
+            onValueChange = onCalligraphyOffsetYChange,
+            valueRange = -maxOffset..maxOffset
+        )
+
+        Text(
             text = "زاوية دوران المخطوطة: ${state.calligraphyRotationDeg.toInt()}°",
             style = MaterialTheme.typography.bodySmall
         )
@@ -85,7 +139,6 @@ fun FrameAndMotionPanel(
             onValueChange = onCalligraphyRotationChange,
             valueRange = 0f..360f
         )
-
         Text(
             text = "حجم المخطوطة: ${"%.2f".format(state.calligraphyScale)}x",
             style = MaterialTheme.typography.bodySmall
