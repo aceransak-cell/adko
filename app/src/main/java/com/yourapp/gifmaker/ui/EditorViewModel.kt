@@ -466,6 +466,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 sourceFrames = sourceFrames,
                 totalFrames = state.frameCount,
                 buildRequest = { idx, srcFrame ->
+                    val cachedFrameCalligraphy = getOrBuildStylizedCalligraphy(state, idx, palette)
                     FrameLayerComposer.ComposeRequest(
                         frameIndex = idx,
                         totalFrames = state.frameCount,
@@ -476,8 +477,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         baseBezelThicknessPx = state.bezelThicknessPx,
                         baseBezelAngleDeg = state.bezelBaseAngleDeg,
                         calligraphyBitmap = state.calligraphyBitmap,
-                        preStyledCalligraphyBitmap = getOrBuildStylizedCalligraphy(state, idx, palette),
-                        recyclePreStyledCalligraphyBitmap = state.calligraphyBitmap != null,
+                        preStyledCalligraphyBitmap = cachedFrameCalligraphy,
+                        recyclePreStyledCalligraphyBitmap = cachedFrameCalligraphy != null,
                         calligraphyMotionPreset = state.calligraphyMotionPreset,
                         calligraphyOffsetX = state.calligraphyOffsetX,
                         calligraphyOffsetY = state.calligraphyOffsetY,
