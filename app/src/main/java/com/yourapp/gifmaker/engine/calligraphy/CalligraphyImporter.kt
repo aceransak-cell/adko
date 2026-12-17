@@ -220,9 +220,9 @@ object CalligraphyImporter {
             return values[values.size / 2]
         }
         return Color.rgb(
-            median(Color::red),
-            median(Color::green),
-            median(Color::blue)
+            median { Color.red(it) },
+            median { Color.green(it) },
+            median { Color.blue(it) }
         )
     }
 
