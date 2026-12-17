@@ -1,5 +1,6 @@
 package com.yourapp.gifmaker.engine.shaders
 
+import com.yourapp.gifmaker.model.ChromeFinishMode
 import com.yourapp.gifmaker.model.RenderConfig
 
 /**
@@ -18,7 +19,9 @@ data class ShaderUniforms(
     val roughness: Float = 0.22f,      // 0.05f (لامع جداً كالكروم) .. 0.85f (معدن مصقول/خشن)
     val specularIntensity: Float = 0.85f,
     val liquidFlowSpeed: Float = 1.0f,
-    val palette: IntArray = SmartGradientPalette.generate(android.graphics.Color.CYAN, 8)
+    val palette: IntArray = SmartGradientPalette.generate(android.graphics.Color.CYAN, 8),
+    val chromeFinishMode: ChromeFinishMode = ChromeFinishMode.SHARP_POLISHED,
+    val calligraphyEngraved: Boolean = false
 ) {
     val innerRadius: Float
         get() = RenderConfig.innerRadiusForThickness(thicknessPx)
@@ -36,6 +39,8 @@ data class ShaderUniforms(
             roughness == other.roughness &&
             specularIntensity == other.specularIntensity &&
             liquidFlowSpeed == other.liquidFlowSpeed &&
+            chromeFinishMode == other.chromeFinishMode &&
+            calligraphyEngraved == other.calligraphyEngraved &&
             palette.contentEquals(other.palette)
     }
 
@@ -44,6 +49,9 @@ data class ShaderUniforms(
         result = 31 * result + thicknessPx.hashCode()
         result = 31 * result + progress.hashCode()
         result = 31 * result + lightAngleRad.hashCode()
+        result = 31 * result + liquidFlowSpeed.hashCode()
+        result = 31 * result + chromeFinishMode.hashCode()
+        result = 31 * result + calligraphyEngraved.hashCode()
         result = 31 * result + palette.contentHashCode()
         return result
     }
