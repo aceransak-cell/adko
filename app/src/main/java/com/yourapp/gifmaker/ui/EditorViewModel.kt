@@ -17,6 +17,7 @@ import com.yourapp.gifmaker.engine.pipeline.FrameLayerComposer
 import com.yourapp.gifmaker.engine.pipeline.VideoFrameExtractor
 import com.yourapp.gifmaker.engine.shaders.SmartGradientPalette
 import com.yourapp.gifmaker.engine.shaders.ShaderUniforms
+import com.yourapp.gifmaker.model.ChromeFinishMode
 import com.yourapp.gifmaker.model.CalligraphyMotionPreset
 import com.yourapp.gifmaker.model.FrameMotionPreset
 import com.yourapp.gifmaker.model.FrameStyle
@@ -65,6 +66,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             state.applyLiquidToCalligraphy,
             state.enableLiquidMetalBand,
             state.frameMotionPreset.name,
+            state.chromeFinishMode.name,
+            state.calligraphyEngraved,
             state.frameCount,
             state.bezelThicknessPx.toBits(),
             state.bezelBaseAngleDeg.toBits(),
@@ -126,7 +129,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             roughness = state.roughness,
             specularIntensity = (state.specularIntensity * motion.specularBoost).coerceIn(0f, 1f),
             liquidFlowSpeed = motion.liquidSpeedMultiplier,
-            palette = palette
+            palette = palette,
+            chromeFinishMode = state.chromeFinishMode,
+            calligraphyEngraved = state.calligraphyEngraved
         )
         val styled = CalligraphyColorizer.stylize(
             calligraphySource = source,
@@ -270,6 +275,18 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         refreshSinglePreview()
     }
 
+    fun setChromeFinishMode(mode: ChromeFinishMode) {
+        clearStylizedCalligraphyCache()
+        _uiState.update { it.copy(chromeFinishMode = mode) }
+        refreshSinglePreview(_uiState.value.previewFrameIndex)
+    }
+
+    fun setCalligraphyEngraved(enabled: Boolean) {
+        clearStylizedCalligraphyCache()
+        _uiState.update { it.copy(calligraphyEngraved = enabled) }
+        refreshSinglePreview(_uiState.value.previewFrameIndex)
+    }
+
     fun setFrameStyle(style: FrameStyle) {
         _uiState.update { it.copy(frameStyle = style) }
         refreshSinglePreview()
@@ -403,6 +420,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 applySmartGradientToCalligraphy = state.applySmartGradientToCalligraphy,
                 applyChromeSheenToCalligraphy = state.applyChromeSheenToCalligraphy,
                 applyLiquidToCalligraphy = state.applyLiquidToCalligraphy,
+                calligraphyEngraved = state.calligraphyEngraved,
+                chromeFinishMode = state.chromeFinishMode,
                 enableLiquidMetalBand = state.enableLiquidMetalBand,
                 palette = palette,
                 metallic = state.metallic,
@@ -500,6 +519,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         applySmartGradientToCalligraphy = state.applySmartGradientToCalligraphy,
                         applyChromeSheenToCalligraphy = state.applyChromeSheenToCalligraphy,
                         applyLiquidToCalligraphy = state.applyLiquidToCalligraphy,
+                        calligraphyEngraved = state.calligraphyEngraved,
+                        chromeFinishMode = state.chromeFinishMode,
                         enableLiquidMetalBand = state.enableLiquidMetalBand,
                         palette = palette,
                         metallic = state.metallic,
@@ -541,6 +562,40 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }
         }
+    }
+
+    fun resetAllDesignAndMotionSettings() {
+        stopPreviewPlayback()
+        clearStylizedCalligraphyCache()
+        val defaults = EditorUiState()
+        _uiState.update { current ->
+            current.copy(
+                mirrorMode = defaults.mirrorMode,
+                frameStyle = defaults.frameStyle,
+                chromeFinishMode = defaults.chromeFinishMode,
+                calligraphyEngraved = defaults.calligraphyEngraved,
+                frameMotionPreset = defaults.frameMotionPreset,
+                bezelThicknessPx = defaults.bezelThicknessPx,
+                bezelBaseAngleDeg = defaults.bezelBaseAngleDeg,
+                baseColorArgb = defaults.baseColorArgb,
+                gradientColorCount = defaults.gradientColorCount,
+                metallic = defaults.metallic,
+                roughness = defaults.roughness,
+                specularIntensity = defaults.specularIntensity,
+                enableLiquidMetalBand = defaults.enableLiquidMetalBand,
+                calligraphyMotionPreset = defaults.calligraphyMotionPreset,
+                calligraphyOffsetX = defaults.calligraphyOffsetX,
+                calligraphyOffsetY = defaults.calligraphyOffsetY,
+                calligraphyRotationDeg = defaults.calligraphyRotationDeg,
+                calligraphyScale = defaults.calligraphyScale,
+                applySmartGradientToCalligraphy = defaults.applySmartGradientToCalligraphy,
+                applyChromeSheenToCalligraphy = defaults.applyChromeSheenToCalligraphy,
+                applyLiquidToCalligraphy = defaults.applyLiquidToCalligraphy,
+                previewFrameIndex = 0,
+                statusMessage = "تمت إعادة ضبط إعدادات التصميم والحركة دون حذف الوسائط أو المخطوطة"
+            )
+        }
+        refreshSinglePreview(0)
     }
 
     override fun onCleared() {
