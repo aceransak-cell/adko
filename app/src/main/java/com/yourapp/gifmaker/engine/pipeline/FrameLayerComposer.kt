@@ -81,7 +81,7 @@ object FrameLayerComposer {
             lightAngleRad = frameMotion.lightAngleRad,
             metallic = request.metallic,
             roughness = request.roughness,
-            specularIntensity = request.specularIntensity,
+            specularIntensity = (request.specularIntensity * frameMotion.specularBoost).coerceIn(0f, 1f),
             liquidFlowSpeed = frameMotion.liquidSpeedMultiplier,
             palette = request.palette
         )
