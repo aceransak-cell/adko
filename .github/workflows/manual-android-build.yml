@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: manual-android-build-\${{ github.ref }}
+  group: manual-android-build-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -60,7 +60,7 @@ jobs:
           gradle --version
 
       - name: Run unit tests
-        if: \${{ inputs.run_unit_tests }}
+        if: ${{ inputs.run_unit_tests }}
         run: gradle --no-daemon :app:testDebugUnitTest
 
       - name: Assemble debug APK
