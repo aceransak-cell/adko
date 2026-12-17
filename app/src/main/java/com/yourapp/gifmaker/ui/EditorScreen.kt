@@ -171,6 +171,8 @@ fun EditorScreen(
                     onNudgeCalligraphy = viewModel::nudgeCalligraphy,
                     onResetCalligraphyPosition = { viewModel.setCalligraphyOffset(0f, 0f) },
                     onCalligraphyEngravedChange = viewModel::setCalligraphyEngraved,
+                    onResetDesignSettings = viewModel::resetAllDesignAndMotionSettings,
+                    onCalligraphyEngravedChange = viewModel::setCalligraphyEngraved,
                     onResetDesignSettings = viewModel::resetAllDesignAndMotionSettings
                 )
             } else {
@@ -182,6 +184,7 @@ fun EditorScreen(
                     onMetallicChange = viewModel::setMetallic,
                     onSpecularChange = viewModel::setSpecularIntensity,
                     onLiquidBandChange = viewModel::setLiquidMetalBandEnabled,
+                    onChromeFinishModeChange = viewModel::setChromeFinishMode,
                     onChromeFinishModeChange = viewModel::setChromeFinishMode
                 )
             }
