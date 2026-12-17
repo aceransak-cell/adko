@@ -93,19 +93,43 @@ fun EditorScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             OutlinedButton(
-                onClick = onPickVideo,
+                onClick = {
+                    viewModel.stopPreviewPlayback()
+                    onPickVideo()
+                },
                 modifier = Modifier.weight(1f)
             ) { Text("فيديو") }
 
             OutlinedButton(
-                onClick = onPickImage,
+                onClick = {
+                    viewModel.stopPreviewPlayback()
+                    onPickImage()
+                },
                 modifier = Modifier.weight(1f)
             ) { Text("صورة") }
 
             OutlinedButton(
-                onClick = onPickCalligraphy,
+                onClick = {
+                    viewModel.stopPreviewPlayback()
+                    onPickCalligraphy()
+                },
                 modifier = Modifier.weight(1f)
             ) { Text("مخطوطة") }
+
+            Button(
+                onClick = viewModel::togglePreviewPlayback,
+                enabled = !state.isRendering,
+                modifier = Modifier.weight(1.2f)
+            ) {
+                Text(if (state.isPlayingPreview) "إيقاف" else "تشغيل 10FPS")
+            }
+        }
+
+        if (state.isPlayingPreview || state.previewFrameIndex != 0) {
+            Text(
+                text = "الإطار ${state.previewFrameIndex + 1} / ${state.frameCount} • 10 FPS",
+                style = MaterialTheme.typography.bodySmall
+            )
         }
 
         Spacer(modifier = Modifier.height(8.dp))
@@ -172,7 +196,10 @@ fun EditorScreen(
         Spacer(modifier = Modifier.height(8.dp))
 
         Button(
-            onClick = viewModel::exportGif,
+            onClick = {
+                viewModel.stopPreviewPlayback()
+                viewModel.exportGif()
+            },
             enabled = !state.isRendering,
             modifier = Modifier.fillMaxWidth()
         ) {
