@@ -3,6 +3,7 @@ package com.yourapp.gifmaker.ui
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
+import com.yourapp.gifmaker.model.ChromeFinishMode
 import com.yourapp.gifmaker.model.CalligraphyMotionPreset
 import com.yourapp.gifmaker.model.FrameMotionPreset
 import com.yourapp.gifmaker.model.FrameStyle
@@ -14,6 +15,8 @@ data class EditorUiState(
     val videoStartTimeMs: Long = 0L,
     val mirrorMode: MirrorMode = MirrorMode.BLURRED_MIRROR,
     val frameStyle: FrameStyle = FrameStyle.SMOOTH_CHROME,
+    val chromeFinishMode: ChromeFinishMode = ChromeFinishMode.SHARP_POLISHED,
+    val calligraphyEngraved: Boolean = false,
     val frameMotionPreset: FrameMotionPreset = FrameMotionPreset.ROTATE_LIGHT_CW,
     val bezelThicknessPx: Float = RenderConfig.DEFAULT_BEZEL_THICKNESS, // 3f..12f للداخل فقط
     val bezelBaseAngleDeg: Float = 0f,
