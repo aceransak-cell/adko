@@ -22,7 +22,7 @@ class EngravedMetalBezel : BezelRenderer {
         val outerR = uniforms.outerRadius
         val innerR = (outerR - effectiveThicknessPx).coerceAtLeast(1f)
         val band = (outerR - innerR).coerceAtLeast(1f)
-        val palette = uniforms.palette.ifEmpty { intArrayOf(Color.DKGRAY, Color.GRAY, Color.LTGRAY, Color.WHITE) }
+        val palette = if (uniforms.palette.isNotEmpty()) uniforms.palette else intArrayOf(Color.DKGRAY, Color.GRAY, Color.LTGRAY, Color.WHITE)
         val dark = palette.first()
         val mid = palette[palette.size / 2]
         val light = palette.last()
