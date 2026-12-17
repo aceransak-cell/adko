@@ -170,14 +170,24 @@ object FrameLayerComposer {
             canvas.drawBitmap(shadowAlpha, shadowMatrix, shadowPaint)
             if (!shadowAlpha.isRecycled) shadowAlpha.recycle()
 
+            val rimOffset = IntArray(2)
+            val rimAlpha = styledCalligraphy.extractAlpha(
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    maskFilter = BlurMaskFilter(1.15f, BlurMaskFilter.Blur.OUTER)
+                },
+                rimOffset
+            )
             val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
                 colorFilter = android.graphics.PorterDuffColorFilter(
-                    Color.argb(72, 230, 240, 255),
+                    Color.argb(76, 224, 238, 255),
                     android.graphics.PorterDuff.Mode.SRC_IN
                 )
             }
-            val rimMatrix = Matrix(matrix).apply { postTranslate(-0.65f, -0.65f) }
-            canvas.drawBitmap(styledCalligraphy, rimMatrix, rimPaint)
+            val rimMatrix = Matrix(matrix).apply {
+                postTranslate(rimOffset[0] - 0.7f, rimOffset[1] - 0.7f)
+            }
+            canvas.drawBitmap(rimAlpha, rimMatrix, rimPaint)
+            if (!rimAlpha.isRecycled) rimAlpha.recycle()
             canvas.drawBitmap(
                 styledCalligraphy,
                 matrix,
