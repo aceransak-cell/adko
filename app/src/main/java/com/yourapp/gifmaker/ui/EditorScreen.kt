@@ -141,7 +141,11 @@ fun EditorScreen(
                     onFrameMotionChange = viewModel::setFrameMotionPreset,
                     onCalligraphyMotionChange = viewModel::setCalligraphyMotion,
                     onCalligraphyRotationChange = viewModel::setCalligraphyRotation,
-                    onCalligraphyScaleChange = viewModel::setCalligraphyScale
+                    onCalligraphyScaleChange = viewModel::setCalligraphyScale,
+                    onCalligraphyOffsetXChange = viewModel::setCalligraphyOffsetX,
+                    onCalligraphyOffsetYChange = viewModel::setCalligraphyOffsetY,
+                    onNudgeCalligraphy = viewModel::nudgeCalligraphy,
+                    onResetCalligraphyPosition = { viewModel.setCalligraphyOffset(0f, 0f) }
                 )
             } else {
                 ColorShaderAndMirrorPanel(
