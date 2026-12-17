@@ -40,6 +40,8 @@ object FrameLayerComposer {
         val baseBezelThicknessPx: Float = RenderConfig.DEFAULT_BEZEL_THICKNESS,
         val baseBezelAngleDeg: Float = 0f,
         val calligraphyBitmap: Bitmap? = null,
+        /** Pre-stylized bitmap owned by the caller/cache; the composer must never recycle it. */
+        val preStyledCalligraphyBitmap: Bitmap? = null,
         val calligraphyMotionPreset: CalligraphyMotionPreset = CalligraphyMotionPreset.STATIC,
         val calligraphyOffsetX: Float = 0f,
         val calligraphyOffsetY: Float = 0f,
@@ -106,17 +108,20 @@ object FrameLayerComposer {
         val canvas = Canvas(circularBase)
 
         // قص رسم المخطوطة داخل نصف القطر الداخلي للإطار حتى لا تتداخل مع الإطار المعدني
-        val innerClipRadius = RenderConfig.innerRadiusForThickness(frameMotion.effectiveThicknessPx)
+        val innerClipRadius = (RenderConfig.innerRadiusForThickness(frameMotion.effectiveThicknessPx) - 2f).coerceAtLeast(1f)
 
         // 4. رسم المخطوطة المستوردة وتطبيق التدرج والكروم والسائل المعدني عليها
-        request.calligraphyBitmap?.let { rawCalligraphy ->
-            val styledCalligraphy = CalligraphyColorizer.stylize(
-                calligraphySource = rawCalligraphy,
+        val suppliedStyled = request.preStyledCalligraphyBitmap
+        val rawCalligraphy = request.calligraphyBitmap
+        if (suppliedStyled != null || rawCalligraphy != null) {
+            val styledCalligraphy = suppliedStyled ?: CalligraphyColorizer.stylize(
+                calligraphySource = rawCalligraphy!!,
                 uniforms = uniforms,
                 applySmartGradient = request.applySmartGradientToCalligraphy,
                 applyChromeSheen = request.applyChromeSheenToCalligraphy,
                 applyLiquidReflection = request.applyLiquidToCalligraphy
             )
+            val ownsStyledCalligraphy = suppliedStyled == null
 
             val transformState = CalligraphyMotionEngine.evaluate(
                 frameIndex = idx,
@@ -145,6 +150,20 @@ object FrameLayerComposer {
                 postRotate(transformState.rotationDeg)
                 postTranslate(drawCenterX, drawCenterY)
             }
+            // Soft offset shadow plus a restrained upper-left rim highlight.
+            val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                setShadowLayer(3.2f, 2.2f, 2.8f, Color.argb(150, 0, 0, 0))
+            }
+            canvas.drawBitmap(styledCalligraphy, matrix, shadowPaint)
+
+            val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                colorFilter = android.graphics.PorterDuffColorFilter(
+                    Color.argb(72, 230, 240, 255),
+                    android.graphics.PorterDuff.Mode.SRC_IN
+                )
+            }
+            val rimMatrix = Matrix(matrix).apply { postTranslate(-0.65f, -0.65f) }
+            canvas.drawBitmap(styledCalligraphy, rimMatrix, rimPaint)
             canvas.drawBitmap(
                 styledCalligraphy,
                 matrix,
@@ -152,7 +171,9 @@ object FrameLayerComposer {
             )
             canvas.restore()
 
-            if (!styledCalligraphy.isRecycled) styledCalligraphy.recycle()
+            if (ownsStyledCalligraphy && !styledCalligraphy.isRecycled) {
+                styledCalligraphy.recycle()
+            }
         }
 
         // 5. رسم الإطار المعدني المختار (نصف القطر الخارجي ثابت 160 والسماكة للداخل فقط)
