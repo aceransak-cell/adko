@@ -169,7 +169,9 @@ fun EditorScreen(
                     onCalligraphyOffsetXChange = viewModel::setCalligraphyOffsetX,
                     onCalligraphyOffsetYChange = viewModel::setCalligraphyOffsetY,
                     onNudgeCalligraphy = viewModel::nudgeCalligraphy,
-                    onResetCalligraphyPosition = { viewModel.setCalligraphyOffset(0f, 0f) }
+                    onResetCalligraphyPosition = { viewModel.setCalligraphyOffset(0f, 0f) },
+                    onCalligraphyEngravedChange = viewModel::setCalligraphyEngraved,
+                    onResetDesignSettings = viewModel::resetAllDesignAndMotionSettings
                 )
             } else {
                 ColorShaderAndMirrorPanel(
@@ -179,7 +181,8 @@ fun EditorScreen(
                     onBaseColorChange = viewModel::setBaseColor,
                     onMetallicChange = viewModel::setMetallic,
                     onSpecularChange = viewModel::setSpecularIntensity,
-                    onLiquidBandChange = viewModel::setLiquidMetalBandEnabled
+                    onLiquidBandChange = viewModel::setLiquidMetalBandEnabled,
+                    onChromeFinishModeChange = viewModel::setChromeFinishMode
                 )
             }
         }
