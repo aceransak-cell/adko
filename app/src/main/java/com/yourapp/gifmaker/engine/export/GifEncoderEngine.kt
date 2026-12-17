@@ -237,7 +237,9 @@ class GifEncoderEngine {
                 }
 
                 val key = (r shl 16) or (g shl 8) or b
-                val palIdx = if (ditherMode == DitherMode.NONE) {
+                val palIdx = if (ditherMode != DitherMode.FLOYD_STEINBERG) {
+                    // Ordered dithering adjusts RGB before key creation, so the cache key
+                    // remains exact for the adjusted sample and is safe to reuse.
                     cache[key] ?: findNearestPaletteIndex(r, g, b, palette).also { cache[key] = it }
                 } else {
                     findNearestPaletteIndex(r, g, b, palette)
