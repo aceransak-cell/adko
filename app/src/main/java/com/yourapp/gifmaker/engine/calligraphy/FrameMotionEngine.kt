@@ -3,19 +3,26 @@ package com.yourapp.gifmaker.engine.calligraphy
 import com.yourapp.gifmaker.model.FrameMotionPreset
 import com.yourapp.gifmaker.model.RenderConfig
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * محرك حركة الإطار المعدني عبر الـ 60 إطاراً.
- * يضمن بقاء نصف القطر الخارجي 160f ثابتاً والسماكة ضمن [3f..12f] للداخل فقط.
+ * Motion curves for the metallic bezel. Radius remains fixed at 160px;
+ * animated thickness is constrained to the configured inward-only range.
  */
 object FrameMotionEngine {
 
     data class FrameMotionState(
         val lightAngleRad: Float,
         val effectiveThicknessPx: Float,
-        val liquidSpeedMultiplier: Float
+        val liquidSpeedMultiplier: Float,
+        val specularBoost: Float = 1.0f
     )
+
+    private fun easeInOut(t: Float): Float {
+        val c = t.coerceIn(0f, 1f)
+        return (0.5 - 0.5 * cos(c * PI)).toFloat()
+    }
 
     fun evaluate(
         frameIndex: Int,
@@ -26,7 +33,7 @@ object FrameMotionEngine {
     ): FrameMotionState {
         val safeTotal = totalFrames.coerceAtLeast(1)
         val clampedIndex = frameIndex.coerceIn(0, safeTotal - 1)
-        val progress = clampedIndex.toFloat() / safeTotal.toFloat() // 0.0 .. <1.0 دورة مغلقة مثالية
+        val p = clampedIndex.toFloat() / safeTotal.toFloat()
         val twoPi = (2.0 * PI).toFloat()
         val baseRad = Math.toRadians(baseAngleDeg.toDouble()).toFloat()
         val baseThickness = baseThicknessPx.coerceIn(
@@ -35,44 +42,60 @@ object FrameMotionEngine {
         )
 
         return when (preset) {
-            FrameMotionPreset.ROTATE_LIGHT_CW -> FrameMotionState(
-                lightAngleRad = baseRad + progress * twoPi,
-                effectiveThicknessPx = baseThickness,
-                liquidSpeedMultiplier = 1.0f
-            )
+            FrameMotionPreset.ROTATE_LIGHT_CW -> {
+                val doublePeak = (0.5 + 0.5 * cos(p * twoPi * 2.0)).toFloat()
+                FrameMotionState(
+                    lightAngleRad = baseRad + p * twoPi,
+                    effectiveThicknessPx = baseThickness,
+                    liquidSpeedMultiplier = 1.15f,
+                    specularBoost = 0.85f + 0.35f * doublePeak
+                )
+            }
 
-            FrameMotionPreset.ROTATE_LIGHT_CCW -> FrameMotionState(
-                lightAngleRad = baseRad - progress * twoPi,
-                effectiveThicknessPx = baseThickness,
-                liquidSpeedMultiplier = 1.0f
-            )
+            FrameMotionPreset.ROTATE_LIGHT_CCW -> {
+                val doublePeak = (0.5 + 0.5 * cos(p * twoPi * 2.0)).toFloat()
+                FrameMotionState(
+                    lightAngleRad = baseRad - p * twoPi,
+                    effectiveThicknessPx = baseThickness,
+                    liquidSpeedMultiplier = 1.15f,
+                    specularBoost = 0.85f + 0.35f * doublePeak
+                )
+            }
 
-            FrameMotionPreset.LIQUID_WAVE_FLOW -> FrameMotionState(
-                lightAngleRad = baseRad + progress * twoPi * 0.5f,
-                effectiveThicknessPx = baseThickness,
-                liquidSpeedMultiplier = 1.6f
-            )
+            FrameMotionPreset.LIQUID_WAVE_FLOW -> {
+                val waveA = sin(p * twoPi)
+                val waveB = cos(p * twoPi * 2.0f)
+                val pulse = (0.5 + 0.5 * sin(p * twoPi * 3.0)).toFloat()
+                FrameMotionState(
+                    lightAngleRad = baseRad + waveA * 0.65f + waveB * 0.22f,
+                    effectiveThicknessPx = baseThickness,
+                    liquidSpeedMultiplier = 1.85f,
+                    specularBoost = 0.9f + 0.35f * pulse
+                )
+            }
 
             FrameMotionPreset.BEZEL_PULSE -> {
-                // النبض يغيّر السماكة للداخل فقط ضمن حدود [3..12]
-                val wave = (0.5 + 0.5 * sin(progress * twoPi)).toFloat()
-                val pulsed = (baseThickness + (wave - 0.5f) * 3.0f).coerceIn(
+                val smoothWave = easeInOut((0.5 + 0.5 * sin(p * twoPi * 2.0)).toFloat())
+                val pulsed = (baseThickness - (smoothWave - 0.5f) * 3.4f).coerceIn(
                     RenderConfig.MIN_BEZEL_THICKNESS,
                     RenderConfig.MAX_BEZEL_THICKNESS
                 )
                 FrameMotionState(
-                    lightAngleRad = baseRad + progress * twoPi * 0.5f,
+                    lightAngleRad = baseRad + p * twoPi * 0.5f + smoothWave * 0.4f,
                     effectiveThicknessPx = pulsed,
-                    liquidSpeedMultiplier = 1.0f
+                    liquidSpeedMultiplier = 1.3f,
+                    specularBoost = 0.85f + 0.4f * smoothWave
                 )
             }
 
             FrameMotionPreset.SHIMMER_SWEEP -> {
-                val sweep = (0.5 + 0.5 * sin(progress * twoPi * 2.0)).toFloat()
+                val sweep = easeInOut((0.5 + 0.5 * sin(p * twoPi * 2.0)).toFloat())
+                val microSparkle = (0.5 + 0.5 * cos(p * twoPi * 4.0)).toFloat()
                 FrameMotionState(
-                    lightAngleRad = baseRad + progress * twoPi + sweep * 0.35f,
+                    lightAngleRad = baseRad + (sweep - 0.5f) * 1.45f + p * twoPi * 0.25f,
                     effectiveThicknessPx = baseThickness,
-                    liquidSpeedMultiplier = 1.25f
+                    liquidSpeedMultiplier = 1.6f,
+                    specularBoost = 0.8f + 0.5f * sweep * (0.6f + 0.4f * microSparkle)
                 )
             }
         }
