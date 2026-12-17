@@ -237,18 +237,31 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun onCalligraphyPicked(uri: Uri) {
         stopPreviewPlayback()
+        if (_uiState.value.isRendering) return
+
         viewModelScope.launch {
-            val loaded = CalligraphyImporter.loadFromUri(getApplication(), uri, maxDim = 210)
-            if (loaded != null) {
-                clearStylizedCalligraphyCache()
-                _uiState.update {
-                    it.copy(
-                        calligraphyBitmap = loaded,
-                        statusMessage = "تم استيراد المخطوطة بنجاح"
-                    )
-                }
-                refreshSinglePreview(frameIndex = 0)
+            val loaded = withContext(Dispatchers.IO) {
+                CalligraphyImporter.loadFromUri(getApplication(), uri, maxDim = 210)
+            } ?: return@launch
+
+            // An export may have started while decoding was in progress.
+            if (_uiState.value.isRendering) {
+                if (!loaded.isRecycled) loaded.recycle()
+                return@launch
             }
+
+            val oldCalligraphy = _uiState.value.calligraphyBitmap
+            clearStylizedCalligraphyCache()
+            _uiState.update {
+                it.copy(
+                    calligraphyBitmap = loaded,
+                    statusMessage = "تم استيراد المخطوطة بنجاح"
+                )
+            }
+            if (oldCalligraphy != null && oldCalligraphy !== loaded && !oldCalligraphy.isRecycled) {
+                oldCalligraphy.recycle()
+            }
+            refreshSinglePreview(frameIndex = _uiState.value.previewFrameIndex)
         }
     }
 
