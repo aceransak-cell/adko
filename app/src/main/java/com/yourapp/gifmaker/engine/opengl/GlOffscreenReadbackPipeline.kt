@@ -61,10 +61,12 @@ class GlOffscreenReadbackPipeline(
     fun queueCompletedFrame(frameIndex: Int): Boolean {
         checkReady()
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, targets.currentFramebufferId())
-        GLES30.glPixelStorei(GLES30.GL_PACK_ALIGNMENT, 1)
-        val queued = readback.enqueueRead(frameIndex)
-        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
-        return queued
+        return try {
+            GLES30.glPixelStorei(GLES30.GL_PACK_ALIGNMENT, 1)
+            readback.enqueueRead(frameIndex)
+        } finally {
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        }
     }
 
     /** Non-blocking; call on later render-loop iterations until all frames drain. */
