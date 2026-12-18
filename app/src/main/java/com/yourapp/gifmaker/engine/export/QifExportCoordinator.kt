@@ -60,7 +60,17 @@ class QifExportCoordinator(
         }
         return rendered.thenApplyAsync({ frames ->
             val verticalWings = sourceHeight > sourceWidth
-            gifExporter.exportWithinBudget(frames, wingVerticalAxis = verticalWings)
+            val aspect = sourceWidth.toFloat() / sourceHeight.toFloat()
+            val coreHalf = if (verticalWings) {
+                (0.5f * minOf(aspect, 1f)).coerceIn(0.15f, 0.5f)
+            } else {
+                (0.5f / aspect).coerceIn(0.15f, 0.5f)
+            }
+            gifExporter.exportWithinBudget(
+                frames,
+                wingVerticalAxis = verticalWings,
+                wingCoreHalfExtent = coreHalf
+            )
         }, encoderExecutor)
     }
 
