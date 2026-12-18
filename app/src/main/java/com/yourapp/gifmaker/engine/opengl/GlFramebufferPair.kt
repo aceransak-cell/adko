@@ -32,6 +32,7 @@ class GlFramebufferPair(
                     "Failed to allocate ping-pong target $index."
                 }
 
+                targets[index] = Target(framebuffer[0], texture[0])
                 GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture[0])
                 GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
                 GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
@@ -61,7 +62,6 @@ class GlFramebufferPair(
                 check(status == GLES30.GL_FRAMEBUFFER_COMPLETE) {
                     "FBO $index is incomplete: 0x${Integer.toHexString(status)}."
                 }
-                targets[index] = Target(framebuffer[0], texture[0])
                 checkNoGlError("FBO allocation $index")
             }
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
@@ -86,6 +86,12 @@ class GlFramebufferPair(
     fun currentTextureId(): Int {
         checkReady()
         return targets[1 - writeIndex].textureId
+    }
+
+    /** Framebuffer containing the last completed pass; suitable for glReadPixels. */
+    fun currentFramebufferId(): Int {
+        checkReady()
+        return targets[1 - writeIndex].framebufferId
     }
 
     /** Swap only after a pass has finished writing its target. */
