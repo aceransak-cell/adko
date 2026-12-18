@@ -61,7 +61,9 @@ object GifSizeBudgetGuard {
         frames: List<Bitmap>,
         maxBytes: Long = RenderConfig.MAX_FILE_SIZE_BYTES,
         fps: Int = RenderConfig.FPS,
-        preferredDither: GifEncoderEngine.DitherMode = GifEncoderEngine.DitherMode.ORDERED_LIGHT
+        preferredDither: GifEncoderEngine.DitherMode = GifEncoderEngine.DitherMode.ORDERED_LIGHT,
+        wingVerticalAxis: Boolean = false,
+        wingCoreHalfExtent: Float = 0.28f
     ): ExportResult {
         require(frames.size == RenderConfig.FRAME_COUNT) {
             "The closed GIF contract requires exactly ${RenderConfig.FRAME_COUNT} frames; got ${frames.size}."
@@ -95,7 +97,9 @@ object GifSizeBudgetGuard {
                     useGlobal256Palette = true,
                     paletteColorCount = 256,
                     ditherStrength = profile.ditherStrength,
-                    wingQuantizationLevels = profile.wingQuantizationLevels
+                    wingQuantizationLevels = profile.wingQuantizationLevels,
+                    wingVerticalAxis = wingVerticalAxis,
+                    wingCoreHalfExtent = wingCoreHalfExtent
                 )
             )
             lastBytes = encoded
