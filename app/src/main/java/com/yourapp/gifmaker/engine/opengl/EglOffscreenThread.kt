@@ -121,28 +121,31 @@ class EglOffscreenThread(
         if (!closed.compareAndSet(false, true)) return
         if (!started.get()) return
 
-        val latch = CountDownLatch(1)
-        if (handler.post {
-            try {
-                if (display != EGL14.EGL_NO_DISPLAY) {
-                    EGL14.eglMakeCurrent(
-                        display,
-                        EGL14.EGL_NO_SURFACE,
-                        EGL14.EGL_NO_SURFACE,
-                        EGL14.EGL_NO_CONTEXT
-                    )
-                    if (surface != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(display, surface)
-                    if (context != EGL14.EGL_NO_CONTEXT) EGL14.eglDestroyContext(display, context)
-                    EGL14.eglTerminate(display)
-                }
-                surface = EGL14.EGL_NO_SURFACE
-                context = EGL14.EGL_NO_CONTEXT
-                display = EGL14.EGL_NO_DISPLAY
-            } finally {
-                latch.countDown()
+        val cleanup = {
+            if (display != EGL14.EGL_NO_DISPLAY) {
+                EGL14.eglMakeCurrent(
+                    display,
+                    EGL14.EGL_NO_SURFACE,
+                    EGL14.EGL_NO_SURFACE,
+                    EGL14.EGL_NO_CONTEXT
+                )
+                if (surface != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(display, surface)
+                if (context != EGL14.EGL_NO_CONTEXT) EGL14.eglDestroyContext(display, context)
+                EGL14.eglTerminate(display)
             }
-        }) {
-            latch.await(10, TimeUnit.SECONDS)
+            surface = EGL14.EGL_NO_SURFACE
+            context = EGL14.EGL_NO_CONTEXT
+            display = EGL14.EGL_NO_DISPLAY
+        }
+        if (Thread.currentThread() === thread) {
+            cleanup()
+        } else {
+            val latch = CountDownLatch(1)
+            if (handler.post {
+                try { cleanup() } finally { latch.countDown() }
+            }) {
+                latch.await(10, TimeUnit.SECONDS)
+            }
         }
         thread.quitSafely()
     }
