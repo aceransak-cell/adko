@@ -11,11 +11,13 @@ import java.nio.ByteOrder
 data class GifCompressionProfile(
     val paletteColors: Int,
     val ditherStrength: Float,
+    val wingQuantizationLevels: Int = 256,
     val delayCentiseconds: Int
 ) {
     init {
         require(paletteColors in 2..256)
         require(ditherStrength in 0f..1f)
+        require(wingQuantizationLevels in 2..256)
         require(delayCentiseconds == 10) { "QIF timing is fixed at 10 centiseconds per frame." }
     }
 }
@@ -75,7 +77,8 @@ class AndroidGifEncoderBackend(
                     ditherMode = ditherMode,
                     useGlobal256Palette = true,
                     paletteColorCount = profile.paletteColors,
-                    ditherStrength = profile.ditherStrength
+                    ditherStrength = profile.ditherStrength,
+                    wingQuantizationLevels = profile.wingQuantizationLevels
                 )
             )
         } finally {
@@ -98,12 +101,12 @@ class SmartGifExporter(
     private val backend: GifEncoderBackend = AndroidGifEncoderBackend()
 ) {
     private val profiles = listOf(
-        GifCompressionProfile(256, 0.65f, 10),
-        GifCompressionProfile(192, 0.45f, 10),
-        GifCompressionProfile(128, 0.30f, 10),
-        GifCompressionProfile(96, 0.15f, 10),
-        GifCompressionProfile(64, 0.05f, 10),
-        GifCompressionProfile(32, 0f, 10)
+        GifCompressionProfile(256, 0.65f, 10, 256),
+        GifCompressionProfile(256, 0.45f, 10, 128),
+        GifCompressionProfile(256, 0.30f, 10, 64),
+        GifCompressionProfile(256, 0.15f, 10, 32),
+        GifCompressionProfile(256, 0.05f, 10, 16),
+        GifCompressionProfile(256, 0f, 10, 8)
     )
 
     fun exportWithinBudget(framesRgba: List<ByteArray>): SmartGifExportResult {
