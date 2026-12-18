@@ -53,7 +53,8 @@ class GlesMetallicRingEngine(
 
         val vertexData = ByteBuffer.allocateDirect(mesh.first.size * 4)
             .order(ByteOrder.nativeOrder()).asFloatBuffer()
-        vertexData.put(mesh.first).position(0)
+        vertexData.put(mesh.first)
+        vertexData.position(0)
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vertexBuffer)
         GLES30.glBufferData(
             GLES30.GL_ARRAY_BUFFER, mesh.first.size * 4, vertexData, GLES30.GL_STATIC_DRAW
@@ -61,7 +62,8 @@ class GlesMetallicRingEngine(
 
         val indexData = ByteBuffer.allocateDirect(mesh.second.size * 2)
             .order(ByteOrder.nativeOrder()).asShortBuffer()
-        indexData.put(mesh.second).position(0)
+        indexData.put(mesh.second)
+        indexData.position(0)
         GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, indexBuffer)
         GLES30.glBufferData(
             GLES30.GL_ELEMENT_ARRAY_BUFFER, mesh.second.size * 2, indexData, GLES30.GL_STATIC_DRAW
