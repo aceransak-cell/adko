@@ -153,10 +153,10 @@ class OffscreenPboRing(
 
         val unmapped = GLES30.glUnmapBuffer(GLES30.GL_PIXEL_PACK_BUFFER)
         GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, 0)
-        check(unmapped) { "PBO contents became invalid while reading frame ${slot.frameIndex}." }
 
         val frameIndex = slot.frameIndex
         retireSlot(slotIndex)
+        check(unmapped) { "PBO contents became invalid while reading frame $frameIndex." }
         return frameIndex to copy
     }
 
