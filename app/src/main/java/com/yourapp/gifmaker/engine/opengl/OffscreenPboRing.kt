@@ -32,6 +32,7 @@ class OffscreenPboRing(
     private val pendingOrder = ArrayDeque<Int>()
     private var nextWriteIndex = 0
     private var initialized = false
+    private var ownerThreadId: Long? = null
 
     init {
         require(slotCount >= 2) { "At least two PBO slots are required." }
@@ -40,6 +41,7 @@ class OffscreenPboRing(
     fun initialize() {
         checkGlThreadAndContext()
         check(!initialized) { "PBO ring is already initialized." }
+        ownerThreadId = Thread.currentThread().id
 
         val ids = IntArray(slotCount)
         GLES30.glGenBuffers(slotCount, ids, 0)
@@ -66,6 +68,7 @@ class OffscreenPboRing(
                 if (it.isNotEmpty()) GLES30.glDeleteBuffers(it.size, it, 0)
             }
             slots.forEach { it.bufferId = 0 }
+            ownerThreadId = null
             throw error
         }
     }
@@ -196,6 +199,7 @@ class OffscreenPboRing(
         pendingOrder.clear()
         nextWriteIndex = 0
         initialized = false
+        ownerThreadId = null
     }
 
     private fun checkReady() {
@@ -206,6 +210,10 @@ class OffscreenPboRing(
     private fun checkGlThreadAndContext() {
         check(android.opengl.EGL14.eglGetCurrentContext() != android.opengl.EGL14.EGL_NO_CONTEXT) {
             "A current EGL context is required."
+        }
+        val expectedThread = ownerThreadId
+        check(expectedThread == null || expectedThread == Thread.currentThread().id) {
+            "PBO resources must be used on their EGL owner thread."
         }
     }
 
