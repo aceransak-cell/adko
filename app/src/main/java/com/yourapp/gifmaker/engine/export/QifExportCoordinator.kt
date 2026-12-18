@@ -1,11 +1,17 @@
 package com.yourapp.gifmaker.engine.export
 
+import android.graphics.Bitmap
 import com.yourapp.gifmaker.engine.opengl.EglOffscreenThread
+import com.yourapp.gifmaker.engine.opengl.GlesBitmapTextureUploader
+import com.yourapp.gifmaker.engine.opengl.QifGlesPipelineFactory
 import com.yourapp.gifmaker.engine.opengl.QifRenderPipeline
+import com.yourapp.gifmaker.engine.opengl.QifRenderSpec
 import java.io.Closeable
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -24,11 +30,47 @@ class QifExportCoordinator(
 ) : Closeable {
     private val prepared = AtomicBoolean(false)
     private val closed = AtomicBoolean(false)
+    private val eglStarted = AtomicBoolean(false)
+    private val ownedTextureIds = ConcurrentHashMap.newKeySet<Int>()
+
+    private fun startEgl() {
+        if (eglStarted.compareAndSet(false, true)) {
+            try {
+                eglThread.start()
+            } catch (error: Throwable) {
+                eglStarted.set(false)
+                throw error
+            }
+        }
+    }
+
+    /**
+     * Uploads a source/environment/mask Bitmap into this coordinator's EGL context.
+     * The returned texture is owned by the coordinator and deleted during close().
+     */
+    fun uploadBitmap(bitmap: Bitmap, generateMipmaps: Boolean = false): CompletableFuture<Int> {
+        check(!closed.get()) { "Export coordinator is closed." }
+        return CompletableFuture.supplyAsync({ startEgl() }, encoderExecutor).thenCompose {
+            eglThread.execute {
+                GlesBitmapTextureUploader.upload(bitmap, generateMipmaps).also {
+                    ownedTextureIds.add(it)
+                }
+            }
+        }
+    }
+
+    fun deleteTexture(textureId: Int): CompletableFuture<Unit> {
+        check(!closed.get()) { "Export coordinator is closed." }
+        return eglThread.execute {
+            if (ownedTextureIds.remove(textureId)) GlesBitmapTextureUploader.delete(textureId)
+            Unit
+        }
+    }
 
     fun prepare(environmentTextureId: Int, innerMaskTextureId: Int): CompletableFuture<Unit> {
         check(!closed.get()) { "Export coordinator is closed." }
         return CompletableFuture.supplyAsync({
-            eglThread.start()
+            startEgl()
             Unit
         }, encoderExecutor).thenCompose {
             eglThread.execute {
@@ -74,18 +116,54 @@ class QifExportCoordinator(
         }, encoderExecutor)
     }
 
-    /** Must be called after any in-flight renderAndEncode future has completed. */
+    /**
+     * Wait for in-flight work before closing. Callers should still await the
+     * returned renderAndEncode future so failures are observed by the UI.
+     */
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         try {
-            if (prepared.getAndSet(false)) {
+            if (eglStarted.get()) {
                 eglThread.execute {
-                    renderPipeline.release()
-                }.get()
+                    if (prepared.getAndSet(false)) renderPipeline.release()
+                    ownedTextureIds.toList().forEach { textureId ->
+                        GlesBitmapTextureUploader.delete(textureId)
+                        ownedTextureIds.remove(textureId)
+                    }
+                }.get(15, TimeUnit.SECONDS)
             }
         } finally {
             encoderExecutor.shutdown()
+            if (!encoderExecutor.awaitTermination(30, TimeUnit.SECONDS)) {
+                encoderExecutor.shutdownNow()
+            }
             eglThread.close()
+        }
+    }
+
+    companion object {
+        /** Creates the production GLES pipeline with the concrete 3D/glyph engines. */
+        fun createGles(
+            spec: QifRenderSpec = QifRenderSpec.DEFAULT,
+            calligraphyBitmap: Bitmap? = null,
+            paletteArgb: IntArray = intArrayOf(
+                0xFF252A31.toInt(), 0xFF77818C.toInt(),
+                0xFFE6EBF0.toInt(), 0xFFFFFFFF.toInt()
+            ),
+            metallic: Float = 0.92f,
+            roughness: Float = 0.22f,
+            specularIntensity: Float = 0.9f
+        ): QifExportCoordinator {
+            val egl = EglOffscreenThread(spec.sizePx, spec.sizePx)
+            val pipeline = QifGlesPipelineFactory.create(
+                spec = spec,
+                calligraphyBitmap = calligraphyBitmap,
+                paletteArgb = paletteArgb,
+                metallic = metallic,
+                roughness = roughness,
+                specularIntensity = specularIntensity
+            )
+            return QifExportCoordinator(egl, pipeline)
         }
     }
 }
