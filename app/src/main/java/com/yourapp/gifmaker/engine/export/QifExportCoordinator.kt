@@ -59,7 +59,8 @@ class QifExportCoordinator(
             )
         }
         return rendered.thenApplyAsync({ frames ->
-            gifExporter.exportWithinBudget(frames)
+            val verticalWings = sourceHeight > sourceWidth
+            gifExporter.exportWithinBudget(frames, wingVerticalAxis = verticalWings)
         }, encoderExecutor)
     }
 
