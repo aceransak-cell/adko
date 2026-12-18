@@ -78,10 +78,13 @@ class QifRenderPipeline(
         sourceHeight: Int,
         thicknessRatioProvider: (frameIndex: Int, timeSeconds: Float) -> Float,
         onFrameRgbaReady: (frameIndex: Int, rgbaTopDown: ByteArray) -> Unit,
-        onProgress: (completedFrames: Int, totalFrames: Int) -> Unit = { _, _ -> }
+        onProgress: (completedFrames: Int, totalFrames: Int) -> Unit = { _, _ -> },
+        sourceTextureProvider: ((frameIndex: Int, timeSeconds: Float) -> Int)? = null
     ): List<ByteArray> {
         checkPrepared()
-        require(sourceTextureId != 0) { "Source texture is invalid." }
+        require(sourceTextureId != 0 || sourceTextureProvider != null) {
+            "A valid source texture or per-frame texture provider is required."
+        }
         require(sourceWidth > 0 && sourceHeight > 0)
         val mode = resolveAspectMode(sourceWidth, sourceHeight)
         val aspectRatio = sourceWidth.toFloat() / sourceHeight.toFloat()
@@ -106,12 +109,17 @@ class QifRenderPipeline(
             for (frameIndex in 0 until spec.totalFrames) {
                 val timeSeconds = frameIndex.toFloat() / spec.framesPerSecond.toFloat()
 
+                // A video export may update one reusable GL texture for each source frame.
+                val frameSourceTextureId = sourceTextureProvider?.invoke(frameIndex, timeSeconds)
+                    ?: sourceTextureId
+                require(frameSourceTextureId != 0) { "Source texture provider returned texture zero." }
+
                 // Stage 1: mirrored media only. The mirror shader owns the wing seam/blur.
                 val mirrorTarget = readback.beginPass()
                 GLES30.glClearColor(0f, 0f, 0f, 0f)
                 GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
                 mirrorPass.render(
-                    sourceTextureId = sourceTextureId,
+                    sourceTextureId = frameSourceTextureId,
                     targetFramebuffer = mirrorTarget.framebufferId,
                     sourceAspectRatio = aspectRatio,
                     mode = mode,
