@@ -27,9 +27,14 @@ class QifExportCoordinator(
 
     fun prepare(environmentTextureId: Int, innerMaskTextureId: Int): CompletableFuture<Unit> {
         check(!closed.get()) { "Export coordinator is closed." }
-        return eglThread.execute {
-            renderPipeline.prepare(environmentTextureId, innerMaskTextureId)
-            prepared.set(true)
+        return CompletableFuture.supplyAsync({
+            eglThread.start()
+            Unit
+        }, encoderExecutor).thenCompose {
+            eglThread.execute {
+                renderPipeline.prepare(environmentTextureId, innerMaskTextureId)
+                prepared.set(true)
+            }
         }
     }
 
