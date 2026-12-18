@@ -78,6 +78,8 @@ internal class GlesFullscreenTriangle {
         check(program != 0 && vertexArray != 0)
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, targetFramebuffer)
         GLES30.glViewport(0, 0, width, height)
+        GLES30.glDisable(GLES30.GL_BLEND)
+        GLES30.glDisable(GLES30.GL_DEPTH_TEST)
         GLES30.glUseProgram(program)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, sourceTextureId)
@@ -156,14 +158,13 @@ class GlesQifMirrorBlurPass : QifMirrorBlurPass {
 
             vec3 blurredWing(vec2 uv, float progress) {
                 vec2 axis = uFallbackVertical == 0 ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
-                vec2 texel = 1.0 / vec2(textureSize(uSourceTex, 0));
                 float radius = mix(uBlurMinRadiusUv, uBlurMaxRadiusUv, progress) / 3.0;
                 vec3 sum = vec3(0.0);
                 float weightSum = 0.0;
                 for (int i = -3; i <= 3; ++i) {
                     float fi = float(i);
                     float weight = exp(-0.5 * fi * fi / 2.25);
-                    vec2 sampleUv = clamp(uv + axis * texel * radius * 320.0 * fi,
+                    vec2 sampleUv = clamp(uv + axis * radius * fi,
                                           vec2(0.002), vec2(0.998));
                     sum += texture(uSourceTex, sampleUv).rgb * weight;
                     weightSum += weight;
