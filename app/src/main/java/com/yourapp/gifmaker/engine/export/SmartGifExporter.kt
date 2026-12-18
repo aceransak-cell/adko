@@ -11,12 +11,14 @@ data class GifCompressionProfile(
     val ditherStrength: Float,
     val delayCentiseconds: Int,
     val wingQuantizationLevels: Int = 256,
-    val wingVerticalAxis: Boolean = false
+    val wingVerticalAxis: Boolean = false,
+    val wingCoreHalfExtent: Float = 0.28f
 ) {
     init {
         require(paletteColors in 2..256)
         require(ditherStrength in 0f..1f)
         require(wingQuantizationLevels in 2..256)
+        require(wingCoreHalfExtent in 0f..0.5f)
         require(delayCentiseconds == 10) { "QIF timing is fixed at 10 centiseconds per frame." }
     }
 }
@@ -78,7 +80,8 @@ class AndroidGifEncoderBackend(
                     paletteColorCount = profile.paletteColors,
                     ditherStrength = profile.ditherStrength,
                     wingQuantizationLevels = profile.wingQuantizationLevels,
-                    wingVerticalAxis = profile.wingVerticalAxis
+                    wingVerticalAxis = profile.wingVerticalAxis,
+                    wingCoreHalfExtent = profile.wingCoreHalfExtent
                 )
             )
         } finally {
@@ -109,7 +112,11 @@ class SmartGifExporter(
         GifCompressionProfile(256, 0f, 10, 8)
     )
 
-    fun exportWithinBudget(framesRgba: List<ByteArray>, wingVerticalAxis: Boolean = false): SmartGifExportResult {
+    fun exportWithinBudget(
+        framesRgba: List<ByteArray>,
+        wingVerticalAxis: Boolean = false,
+        wingCoreHalfExtent: Float = 0.28f
+    ): SmartGifExportResult {
         require(framesRgba.size == spec.totalFrames) {
             "Exactly ${spec.totalFrames} frames are required; got ${framesRgba.size}."
         }
@@ -119,7 +126,7 @@ class SmartGifExporter(
         var lastBytes = ByteArray(0)
         var lastProfile = profiles.first()
         profiles.forEachIndexed { index, profile ->
-            val encoded = backend.encode(framesRgba, spec.sizePx, spec.sizePx, profile.copy(wingVerticalAxis = wingVerticalAxis))
+            val encoded = backend.encode(framesRgba, spec.sizePx, spec.sizePx, profile.copy(wingVerticalAxis = wingVerticalAxis, wingCoreHalfExtent = wingCoreHalfExtent))
             lastBytes = encoded
             lastProfile = profile
             val budget = verifyGifBudget(encoded, spec)
