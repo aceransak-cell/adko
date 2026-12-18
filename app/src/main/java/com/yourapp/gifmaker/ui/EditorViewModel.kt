@@ -594,19 +594,26 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
             _uiState.update { it.copy(progressText = "ضغط وتصدير GIF (256 لوناً، حد 2.4 MB)...") }
 
-            val result = GifSizeBudgetGuard.encodeWithinBudget(
-                frames = renderedFrames,
-                maxBytes = RenderConfig.MAX_FILE_SIZE_BYTES,
-                fps = state.fps,
-                preferredDither = GifEncoderEngine.DitherMode.ORDERED_LIGHT
-            )
+            val result = try {
+                withContext(Dispatchers.Default) {
+                    GifSizeBudgetGuard.encodeWithinBudget(
+                        frames = renderedFrames,
+                        maxBytes = RenderConfig.MAX_FILE_SIZE_BYTES,
+                        fps = state.fps,
+                        preferredDither = GifEncoderEngine.DitherMode.ORDERED_LIGHT
+                    )
+                }
+            } finally {
+                BatchRenderManager.recycleFrames(renderedFrames)
+            }
 
             val savedUri = if (result.withinBudget) {
-                MediaStoreSaver.saveGif(getApplication(), result.bytes)
+                withContext(Dispatchers.IO) {
+                    MediaStoreSaver.saveGif(getApplication(), result.bytes)
+                }
             } else {
                 null
             }
-            BatchRenderManager.recycleFrames(renderedFrames)
 
             val sizeKb = result.sizeBytes / 1024.0
             _uiState.update {
