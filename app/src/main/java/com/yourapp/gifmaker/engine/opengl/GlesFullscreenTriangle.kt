@@ -138,6 +138,7 @@ class GlesQifMirrorBlurPass : QifMirrorBlurPass {
             uniform sampler2D uSourceTex;
             uniform float uCoreHalfExtent;
             uniform float uSeamHalfWidth;
+            uniform float uBlurMinRadiusUv;
             uniform float uBlurMaxRadiusUv;
             uniform int uFallbackVertical;
 
@@ -156,7 +157,7 @@ class GlesQifMirrorBlurPass : QifMirrorBlurPass {
             vec3 blurredWing(vec2 uv, float progress) {
                 vec2 axis = uFallbackVertical == 0 ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
                 vec2 texel = 1.0 / vec2(textureSize(uSourceTex, 0));
-                float radius = uBlurMaxRadiusUv * progress / 3.0;
+                float radius = mix(uBlurMinRadiusUv, uBlurMaxRadiusUv, progress) / 3.0;
                 vec3 sum = vec3(0.0);
                 float weightSum = 0.0;
                 for (int i = -3; i <= 3; ++i) {
@@ -196,6 +197,7 @@ class GlesQifMirrorBlurPass : QifMirrorBlurPass {
         sourceAspectRatio: Float,
         mode: AspectFallbackMode,
         seamHalfWidthUv: Float,
+        blurMinRadiusUv: Float,
         blurMaxRadiusUv: Float,
         width: Int,
         height: Int
@@ -209,6 +211,7 @@ class GlesQifMirrorBlurPass : QifMirrorBlurPass {
         triangle.draw(targetFramebuffer, sourceTextureId, width, height) { program ->
             GLES30.glUniform1f(GLES30.glGetUniformLocation(program, "uCoreHalfExtent"), coreHalf)
             GLES30.glUniform1f(GLES30.glGetUniformLocation(program, "uSeamHalfWidth"), seamHalfWidthUv)
+            GLES30.glUniform1f(GLES30.glGetUniformLocation(program, "uBlurMinRadiusUv"), blurMinRadiusUv)
             GLES30.glUniform1f(GLES30.glGetUniformLocation(program, "uBlurMaxRadiusUv"), blurMaxRadiusUv)
             GLES30.glUniform1i(
                 GLES30.glGetUniformLocation(program, "uFallbackVertical"),
