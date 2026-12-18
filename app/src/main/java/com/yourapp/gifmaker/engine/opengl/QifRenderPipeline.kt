@@ -14,6 +14,7 @@ interface QifMirrorBlurPass {
         sourceAspectRatio: Float,
         mode: AspectFallbackMode,
         seamHalfWidthUv: Float,
+        blurMinRadiusUv: Float,
         blurMaxRadiusUv: Float,
         width: Int,
         height: Int
@@ -116,6 +117,7 @@ class QifRenderPipeline(
                     sourceAspectRatio = aspectRatio,
                     mode = mode,
                     seamHalfWidthUv = spec.seamHalfWidthUv * 0.5f,
+                    blurMinRadiusUv = spec.wingBlurMinUv,
                     blurMaxRadiusUv = spec.wingBlurMaxUv,
                     width = spec.sizePx,
                     height = spec.sizePx
