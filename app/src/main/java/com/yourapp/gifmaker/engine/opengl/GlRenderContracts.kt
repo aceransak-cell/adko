@@ -30,11 +30,15 @@ interface CalligraphyEngine {
 
 /** One full-screen image pass, such as horizontal mirror or wing blur. */
 interface GlImagePass {
+    fun create() {}
+    fun release() {}
     fun render(sourceTextureId: Int, targetFramebuffer: Int, width: Int, height: Int)
 }
 
 /** Called after the 3D frame and calligraphy engines have rendered. */
 interface GlFinalLayerPass {
+    fun create() {}
+    fun release() {}
     fun render(
         sourceTextureId: Int,
         targetFramebuffer: Int,
