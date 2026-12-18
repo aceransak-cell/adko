@@ -601,7 +601,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 preferredDither = GifEncoderEngine.DitherMode.ORDERED_LIGHT
             )
 
-            val savedUri = MediaStoreSaver.saveGif(getApplication(), result.bytes)
+            val savedUri = if (result.withinBudget) {
+                MediaStoreSaver.saveGif(getApplication(), result.bytes)
+            } else {
+                null
+            }
             BatchRenderManager.recycleFrames(renderedFrames)
 
             val sizeKb = result.sizeBytes / 1024.0
@@ -611,10 +615,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     progressText = "",
                     lastSavedUri = savedUri,
                     lastFileSizeBytes = result.sizeBytes,
-                    statusMessage = if (savedUri != null) {
-                        "تم الحفظ (${String.format("%.1f", sizeKb)} KB | ${result.exportedFrameCount} إطار | 256 لون)"
-                    } else {
-                        "تعذر حفظ الملف"
+                    statusMessage = when {
+                        !result.withinBudget ->
+                            "لم يُحفظ GIF: الحجم ${String.format("%.1f", sizeKb)} KB تجاوز سقف 2.4 MB بعد ${result.attempts} محاولات ضغط. تم الحفاظ على الإطارات الستين."
+                        savedUri != null ->
+                            "تم الحفظ (${String.format("%.1f", sizeKb)} KB | ${result.exportedFrameCount} إطار | ${result.usedPaletteColors} لون)"
+                        else -> "تعذر حفظ الملف"
                     }
                 )
             }
