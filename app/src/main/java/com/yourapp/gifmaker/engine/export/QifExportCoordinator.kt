@@ -86,7 +86,8 @@ class QifExportCoordinator(
         sourceWidth: Int,
         sourceHeight: Int,
         thicknessRatioProvider: (frameIndex: Int, timeSeconds: Float) -> Float = { _, _ -> 6f / 160f },
-        onProgress: (completedFrames: Int, totalFrames: Int) -> Unit = { _, _ -> }
+        onProgress: (completedFrames: Int, totalFrames: Int) -> Unit = { _, _ -> },
+        sourceTextureProvider: ((frameIndex: Int, timeSeconds: Float) -> Int)? = null
     ): CompletableFuture<SmartGifExportResult> {
         check(!closed.get()) { "Export coordinator is closed." }
         check(prepared.get()) { "Call prepare() before renderAndEncode()." }
@@ -98,7 +99,8 @@ class QifExportCoordinator(
                 sourceHeight = sourceHeight,
                 thicknessRatioProvider = thicknessRatioProvider,
                 onFrameRgbaReady = { _, _ -> },
-                onProgress = onProgress
+                onProgress = onProgress,
+                sourceTextureProvider = sourceTextureProvider
             )
         }
         return rendered.thenApplyAsync({ frames ->
@@ -115,6 +117,44 @@ class QifExportCoordinator(
                 wingCoreHalfExtent = coreHalf
             )
         }, encoderExecutor)
+    }
+
+    /**
+     * Renders a changing 60-frame Bitmap sequence through one reusable GL texture.
+     * The caller must keep all source Bitmaps alive and unrecycled until completion.
+     */
+    fun renderBitmapsAndEncode(
+        sourceFrames: List<Bitmap>,
+        thicknessRatioProvider: (frameIndex: Int, timeSeconds: Float) -> Float = { _, _ -> 6f / 160f },
+        onProgress: (completedFrames: Int, totalFrames: Int) -> Unit = { _, _ -> }
+    ): CompletableFuture<SmartGifExportResult> {
+        check(sourceFrames.size == QifRenderSpec.DEFAULT.totalFrames) {
+            "Exactly ${QifRenderSpec.DEFAULT.totalFrames} source frames are required."
+        }
+        val first = sourceFrames.first()
+        require(!first.isRecycled && first.width > 0 && first.height > 0)
+        require(sourceFrames.all {
+            !it.isRecycled && it.width == first.width && it.height == first.height
+        }) { "All source Bitmaps must be valid and have identical dimensions." }
+
+        return uploadBitmap(first).thenCompose { reusableTextureId ->
+            renderAndEncode(
+                sourceTextureId = reusableTextureId,
+                sourceWidth = first.width,
+                sourceHeight = first.height,
+                thicknessRatioProvider = thicknessRatioProvider,
+                onProgress = onProgress,
+                sourceTextureProvider = { frameIndex, _ ->
+                    GlesBitmapTextureUploader.update(
+                        reusableTextureId,
+                        sourceFrames[frameIndex],
+                        first.width,
+                        first.height
+                    )
+                    reusableTextureId
+                }
+            )
+        }
     }
 
     /**
