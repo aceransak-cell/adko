@@ -30,7 +30,11 @@ class GifEncoderEngine {
         val ditherMode: DitherMode = DitherMode.ORDERED_LIGHT,
         val useGlobal256Palette: Boolean = true,
         val paletteColorCount: Int = 256,
-        val ditherStrength: Float = 0.65f
+        val ditherStrength: Float = 0.65f,
+        val wingQuantizationLevels: Int = 256,
+        val wingVerticalAxis: Boolean = false,
+        val wingCoreHalfExtent: Float = 0.28f,
+        val wingMaxRadiusPx: Float = 145f
     )
 
     private fun normalizePaletteSize(requested: Int): Int {
@@ -60,7 +64,7 @@ class GifEncoderEngine {
         val paletteSize = normalizePaletteSize(options.paletteColorCount)
         val paletteBits = Integer.numberOfTrailingZeros(paletteSize)
         val globalPalette = if (options.useGlobal256Palette) {
-            buildPalette(frames, paletteSize)
+            buildPalette(frames, paletteSize, options)
         } else {
             null
         }
@@ -104,8 +108,8 @@ class GifEncoderEngine {
                 frame
             }
 
-            val palette = globalPalette ?: buildPalette(listOf(scaled), paletteSize)
-            val indexedPixels = mapBitmapToPalette(scaled, palette, options.ditherMode, options.ditherStrength)
+            val palette = globalPalette ?: buildPalette(listOf(scaled), paletteSize, options)
+            val indexedPixels = mapBitmapToPalette(scaled, palette, options.ditherMode, options.ditherStrength, options)
 
             // Graphic Control Extension (Delay = 100ms عند 10 FPS)
             output.write(0x21)
@@ -148,9 +152,13 @@ class GifEncoderEngine {
     /**
      * يبني لوحة ألوان من 256 لوناً بالضبط (MANDATORY_COLOR_COUNT = 256)
      */
-    fun buildMandatory256Palette(frames: List<Bitmap>): IntArray = buildPalette(frames, 256)
+    fun buildMandatory256Palette(frames: List<Bitmap>): IntArray = buildPalette(frames, 256, EncodeOptions())
 
-    fun buildPalette(frames: List<Bitmap>, targetCount: Int): IntArray {
+    fun buildPalette(
+        frames: List<Bitmap>,
+        targetCount: Int,
+        options: EncodeOptions = EncodeOptions()
+    ): IntArray {
         require(targetCount in 2..256 && (targetCount and (targetCount - 1)) == 0) {
             "GIF palette size must be a power of two between 2 and 256."
         }
@@ -177,12 +185,15 @@ class GifEncoderEngine {
                 val row = y * width
                 for (x in 0 until width step 2) {
                     val color = pixels[row + x]
-                    val quantized = Color.rgb(
-                        (Color.red(color) ushr 3) shl 3,
-                        (Color.green(color) ushr 3) shl 3,
-                        (Color.blue(color) ushr 3) shl 3
+                    val wingAdjusted = if (isWingPixel(x, y, width, height, options)) {
+                        quantizeWingColor(color, options.wingQuantizationLevels)
+                    } else color
+                    val histogramColor = Color.rgb(
+                        (Color.red(wingAdjusted) ushr 3) shl 3,
+                        (Color.green(wingAdjusted) ushr 3) shl 3,
+                        (Color.blue(wingAdjusted) ushr 3) shl 3
                     )
-                    counts[quantized] = (counts[quantized] ?: 0) + 1
+                    counts[histogramColor] = (counts[histogramColor] ?: 0) + 1
                 }
             }
         }
@@ -208,7 +219,8 @@ class GifEncoderEngine {
         bitmap: Bitmap,
         palette: IntArray,
         ditherMode: DitherMode,
-        ditherStrength: Float
+        ditherStrength: Float,
+        options: EncodeOptions
     ): ByteArray {
         val w = bitmap.width
         val h = bitmap.height
@@ -241,6 +253,12 @@ class GifEncoderEngine {
                 var r = rBuf[idx].coerceIn(0, 255)
                 var g = gBuf[idx].coerceIn(0, 255)
                 var b = bBuf[idx].coerceIn(0, 255)
+                if (isWingPixel(x, y, w, h, options)) {
+                    val wingAdjusted = quantizeWingColor(Color.rgb(r, g, b), options.wingQuantizationLevels)
+                    r = Color.red(wingAdjusted)
+                    g = Color.green(wingAdjusted)
+                    b = Color.blue(wingAdjusted)
+                }
 
                 if (ditherMode == DitherMode.ORDERED_LIGHT) {
                     val threshold = ((bayer4[y and 3][x and 3] - 7.5f) * 1.2f * ditherStrength.coerceIn(0f, 1f)).toInt()
@@ -277,6 +295,25 @@ class GifEncoderEngine {
         return out
     }
 
+    private fun isWingPixel(x: Int, y: Int, width: Int, height: Int, options: EncodeOptions): Boolean {
+        if (options.wingQuantizationLevels >= 256) return false
+        val normalizedAxis = if (options.wingVerticalAxis) y.toFloat() / height.toFloat() else x.toFloat() / width.toFloat()
+        val outsideCore = kotlin.math.abs(normalizedAxis - 0.5f) > options.wingCoreHalfExtent.coerceIn(0f, 0.5f)
+        val dx = x - width * 0.5f
+        val dy = y - height * 0.5f
+        val insideMediaDisk = dx * dx + dy * dy <= options.wingMaxRadiusPx * options.wingMaxRadiusPx
+        return outsideCore && insideMediaDisk
+    }
+
+    private fun quantizeWingColor(color: Int, requestedLevels: Int): Int {
+        val levels = requestedLevels.coerceIn(2, 256)
+        if (levels >= 256) return color
+        fun quantize(channel: Int): Int {
+            val step = 255f / (levels - 1).toFloat()
+            return (kotlin.math.round(channel / step) * step).toInt().coerceIn(0, 255)
+        }
+        return Color.rgb(quantize(Color.red(color)), quantize(Color.green(color)), quantize(Color.blue(color)))
+    }
     private fun distributeError(
         rBuf: IntArray,
         gBuf: IntArray,
