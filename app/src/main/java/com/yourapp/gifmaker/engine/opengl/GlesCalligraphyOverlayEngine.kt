@@ -59,7 +59,8 @@ class GlesCalligraphyOverlayEngine(
         )
         val data = ByteBuffer.allocateDirect(vertices.size * 4)
             .order(ByteOrder.nativeOrder()).asFloatBuffer()
-        data.put(vertices).position(0)
+        data.put(vertices)
+        data.position(0)
         val buffer = IntArray(1)
         GLES30.glGenBuffers(1, buffer, 0)
         vertexBuffer = buffer[0]
