@@ -4,12 +4,8 @@ import android.graphics.Bitmap
 import com.yourapp.gifmaker.model.RenderConfig
 
 /**
- * Enforces the closed GIF contract without silently changing animation timing.
- *
- * The exporter may reduce dithering to improve LZW compression, but it must
- * never drop frames: 60 frames at 10 FPS is a fixed six-second animation.
- * If the encoded result is still too large, the result reports the failure
- * and the caller must not publish it as a successful export.
+ * Adaptive export attempts. All 60 frames and the 100 ms delay are invariant.
+ * GIF tables are power-of-two sized by the encoder (e.g. 192 -> 128 entries).
  */
 object GifSizeBudgetGuard {
 
@@ -18,7 +14,9 @@ object GifSizeBudgetGuard {
         val sizeBytes: Long,
         val withinBudget: Boolean,
         val usedDitherMode: GifEncoderEngine.DitherMode,
-        val exportedFrameCount: Int
+        val exportedFrameCount: Int,
+        val usedPaletteColors: Int = RenderConfig.MANDATORY_COLOR_COUNT,
+        val attempts: Int = 1
     ) {
         override fun equals(other: Any?): Boolean {
             if (this === other) return true
@@ -28,6 +26,8 @@ object GifSizeBudgetGuard {
                 withinBudget == other.withinBudget &&
                 usedDitherMode == other.usedDitherMode &&
                 exportedFrameCount == other.exportedFrameCount &&
+                usedPaletteColors == other.usedPaletteColors &&
+                attempts == other.attempts &&
                 bytes.contentEquals(other.bytes)
         }
 
@@ -37,9 +37,25 @@ object GifSizeBudgetGuard {
             result = 31 * result + withinBudget.hashCode()
             result = 31 * result + usedDitherMode.hashCode()
             result = 31 * result + exportedFrameCount
+            result = 31 * result + usedPaletteColors
+            result = 31 * result + attempts
             return result
         }
     }
+
+    private data class Profile(
+        val requestedColors: Int,
+        val ditherStrength: Float
+    )
+
+    private val profiles = listOf(
+        Profile(256, 0.65f),
+        Profile(192, 0.45f),
+        Profile(128, 0.30f),
+        Profile(96, 0.15f),
+        Profile(64, 0.05f),
+        Profile(32, 0f)
+    )
 
     fun encodeWithinBudget(
         frames: List<Bitmap>,
@@ -53,43 +69,59 @@ object GifSizeBudgetGuard {
         require(fps == RenderConfig.FPS) {
             "The closed GIF contract requires ${RenderConfig.FPS} FPS; got $fps."
         }
-        require(maxBytes in 1..RenderConfig.MAX_FILE_SIZE_BYTES) {
-            "The maximum GIF size must be between 1 and ${RenderConfig.MAX_FILE_SIZE_BYTES} bytes."
-        }
+        require(maxBytes in 1..RenderConfig.MAX_FILE_SIZE_BYTES)
         require(frames.all { !it.isRecycled && it.width > 0 && it.height > 0 }) {
             "All 60 source frames must be valid, non-recycled bitmaps."
         }
 
         val encoder = GifEncoderEngine()
-        var dither = preferredDither
+        var lastBytes = ByteArray(0)
+        var lastDither = preferredDither
+        var lastColors = 256
 
-        fun encode(mode: GifEncoderEngine.DitherMode): ByteArray =
-            encoder.encodeToBytes(
+        profiles.forEachIndexed { index, profile ->
+            val mode = when {
+                profile.ditherStrength <= 0f -> GifEncoderEngine.DitherMode.NONE
+                index == 0 && preferredDither != GifEncoderEngine.DitherMode.ORDERED_LIGHT -> preferredDither
+                else -> GifEncoderEngine.DitherMode.ORDERED_LIGHT
+            }
+            val encoded = encoder.encodeToBytes(
                 frames = frames,
                 options = GifEncoderEngine.EncodeOptions(
                     width = RenderConfig.CANVAS_SIZE,
                     height = RenderConfig.CANVAS_SIZE,
                     fps = RenderConfig.FPS,
                     ditherMode = mode,
-                    useGlobal256Palette = true
+                    useGlobal256Palette = true,
+                    paletteColorCount = profile.requestedColors,
+                    ditherStrength = profile.ditherStrength
                 )
             )
+            lastBytes = encoded
+            lastDither = mode
+            lastColors = Integer.highestOneBit(profile.requestedColors)
 
-        var data = encode(dither)
-
-        // Retry with no dithering. This preserves all pixels' temporal samples,
-        // frame count, dimensions, frame delay and the mandatory 256-entry table.
-        if (data.size.toLong() > maxBytes && dither != GifEncoderEngine.DitherMode.NONE) {
-            dither = GifEncoderEngine.DitherMode.NONE
-            data = encode(dither)
+            if (encoded.size.toLong() <= maxBytes) {
+                return ExportResult(
+                    bytes = encoded,
+                    sizeBytes = encoded.size.toLong(),
+                    withinBudget = true,
+                    usedDitherMode = mode,
+                    exportedFrameCount = frames.size,
+                    usedPaletteColors = lastColors,
+                    attempts = index + 1
+                )
+            }
         }
 
         return ExportResult(
-            bytes = data,
-            sizeBytes = data.size.toLong(),
-            withinBudget = data.size.toLong() <= maxBytes,
-            usedDitherMode = dither,
-            exportedFrameCount = frames.size
+            bytes = lastBytes,
+            sizeBytes = lastBytes.size.toLong(),
+            withinBudget = false,
+            usedDitherMode = lastDither,
+            exportedFrameCount = frames.size,
+            usedPaletteColors = lastColors,
+            attempts = profiles.size
         )
     }
 }
