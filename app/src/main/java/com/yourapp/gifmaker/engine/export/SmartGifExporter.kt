@@ -5,14 +5,13 @@ import android.graphics.Color
 import com.yourapp.gifmaker.engine.opengl.ExportBudgetResult
 import com.yourapp.gifmaker.engine.opengl.QifRenderSpec
 import com.yourapp.gifmaker.engine.opengl.verifyGifBudget
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 
 data class GifCompressionProfile(
     val paletteColors: Int,
     val ditherStrength: Float,
+    val delayCentiseconds: Int,
     val wingQuantizationLevels: Int = 256,
-    val delayCentiseconds: Int
+    val wingVerticalAxis: Boolean = false
 ) {
     init {
         require(paletteColors in 2..256)
@@ -78,7 +77,8 @@ class AndroidGifEncoderBackend(
                     useGlobal256Palette = true,
                     paletteColorCount = profile.paletteColors,
                     ditherStrength = profile.ditherStrength,
-                    wingQuantizationLevels = profile.wingQuantizationLevels
+                    wingQuantizationLevels = profile.wingQuantizationLevels,
+                    wingVerticalAxis = profile.wingVerticalAxis
                 )
             )
         } finally {
@@ -109,7 +109,7 @@ class SmartGifExporter(
         GifCompressionProfile(256, 0f, 10, 8)
     )
 
-    fun exportWithinBudget(framesRgba: List<ByteArray>): SmartGifExportResult {
+    fun exportWithinBudget(framesRgba: List<ByteArray>, wingVerticalAxis: Boolean = false): SmartGifExportResult {
         require(framesRgba.size == spec.totalFrames) {
             "Exactly ${spec.totalFrames} frames are required; got ${framesRgba.size}."
         }
@@ -119,7 +119,7 @@ class SmartGifExporter(
         var lastBytes = ByteArray(0)
         var lastProfile = profiles.first()
         profiles.forEachIndexed { index, profile ->
-            val encoded = backend.encode(framesRgba, spec.sizePx, spec.sizePx, profile)
+            val encoded = backend.encode(framesRgba, spec.sizePx, spec.sizePx, profile.copy(wingVerticalAxis = wingVerticalAxis))
             lastBytes = encoded
             lastProfile = profile
             val budget = verifyGifBudget(encoded, spec)
