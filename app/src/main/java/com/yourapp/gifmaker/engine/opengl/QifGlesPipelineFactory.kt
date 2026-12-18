@@ -84,6 +84,21 @@ object GlesBitmapTextureUploader {
         }
     }
 
+    fun update(textureId: Int, bitmap: Bitmap, expectedWidth: Int, expectedHeight: Int) {
+        checkCurrentContext()
+        require(textureId != 0) { "Texture id must be non-zero." }
+        require(!bitmap.isRecycled && bitmap.width == expectedWidth && bitmap.height == expectedHeight) {
+            "Updated Bitmap dimensions must match the allocated texture."
+        }
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textureId)
+        GLUtils.texSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, bitmap)
+        val error = GLES30.glGetError()
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+        check(error == GLES30.GL_NO_ERROR) {
+            "Bitmap texture update failed: GL 0x${Integer.toHexString(error)}"
+        }
+    }
+
     fun delete(textureId: Int) {
         checkCurrentContext()
         if (textureId != 0) GLES30.glDeleteTextures(1, intArrayOf(textureId), 0)
