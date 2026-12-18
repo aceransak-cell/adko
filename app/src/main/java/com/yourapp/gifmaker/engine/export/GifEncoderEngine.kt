@@ -149,6 +149,205 @@ class GifEncoderEngine {
         output.flush()
     }
 
+
+    /**
+     * Encodes RGBA frames directly without materializing 60 intermediate Bitmaps.
+     * The caller retains ownership of the input arrays. The global palette is
+     * sampled across the complete sequence before the first image descriptor.
+     */
+    fun encodeRgbaFramesToBytes(
+        framesRgba: List<ByteArray>,
+        options: EncodeOptions = EncodeOptions()
+    ): ByteArray {
+        val width = options.width
+        val height = options.height
+        require(width == RenderConfig.CANVAS_SIZE && height == RenderConfig.CANVAS_SIZE) {
+            "The QIF encoder requires 320x320 frames."
+        }
+        require(options.fps == RenderConfig.FPS) { "The QIF encoder requires 10 FPS." }
+        require(framesRgba.size == RenderConfig.FRAME_COUNT) {
+            "The QIF encoder requires exactly 60 frames; got ${framesRgba.size}."
+        }
+        val expectedBytes = width * height * 4
+        require(framesRgba.all { it.size == expectedBytes }) {
+            "Every frame must contain exactly 320x320 RGBA pixels."
+        }
+        require(options.useGlobal256Palette) {
+            "Direct RGBA encoding currently requires one global GIF palette."
+        }
+
+        val paletteSize = normalizePaletteSize(options.paletteColorCount)
+        val palette = buildPaletteFromRgbaFrames(framesRgba, width, height, paletteSize, options)
+        val paletteBits = Integer.numberOfTrailingZeros(paletteSize)
+        val output = ByteArrayOutputStream()
+
+        writeAscii(output, "GIF89a")
+        writeShortLE(output, width)
+        writeShortLE(output, height)
+        output.write((1 shl 7) or (7 shl 4) or (paletteBits - 1))
+        output.write(0)
+        output.write(0)
+        writePalette(output, palette, paletteSize)
+
+        output.write(0x21)
+        output.write(0xFF)
+        output.write(11)
+        writeAscii(output, "NETSCAPE2.0")
+        output.write(3)
+        output.write(1)
+        writeShortLE(output, options.loopCount)
+        output.write(0)
+
+        val delayCentiseconds = max(1, (100f / options.fps.toFloat()).toInt())
+        framesRgba.forEach { rgba ->
+            val indexed = mapRgbaToPalette(
+                rgba, width, height, palette, options.ditherMode, options.ditherStrength, options
+            )
+            output.write(0x21)
+            output.write(0xF9)
+            output.write(4)
+            output.write(0x04)
+            writeShortLE(output, delayCentiseconds)
+            output.write(0)
+            output.write(0)
+
+            output.write(0x2C)
+            writeShortLE(output, 0)
+            writeShortLE(output, 0)
+            writeShortLE(output, width)
+            writeShortLE(output, height)
+            output.write(paletteBits - 1)
+            writeLzwImageData(output, max(2, paletteBits), indexed)
+        }
+        output.write(0x3B)
+        output.flush()
+        return output.toByteArray()
+    }
+
+    private fun buildPaletteFromRgbaFrames(
+        frames: List<ByteArray>,
+        width: Int,
+        height: Int,
+        targetCount: Int,
+        options: EncodeOptions
+    ): IntArray {
+        val selected = LinkedHashSet<Int>(targetCount)
+        val neutralCount = (targetCount / 5).coerceIn(8, 48)
+        for (i in 0 until neutralCount) {
+            val value = (i * 255 / (neutralCount - 1).coerceAtLeast(1)).coerceIn(0, 255)
+            selected.add(Color.rgb(value, value, value))
+        }
+
+        val histogram = HashMap<Int, Int>(8192)
+        for (frame in frames) {
+            for (y in 0 until height step 2) {
+                val row = y * width * 4
+                for (x in 0 until width step 2) {
+                    val offset = row + x * 4
+                    val red = frame[offset].toInt() and 0xFF
+                    val green = frame[offset + 1].toInt() and 0xFF
+                    val blue = frame[offset + 2].toInt() and 0xFF
+                    val original = Color.rgb(red, green, blue)
+                    val adjusted = if (isWingPixel(x, y, width, height, options)) {
+                        quantizeWingColor(original, options.wingQuantizationLevels)
+                    } else original
+                    val key = Color.rgb(
+                        (Color.red(adjusted) ushr 3) shl 3,
+                        (Color.green(adjusted) ushr 3) shl 3,
+                        (Color.blue(adjusted) ushr 3) shl 3
+                    )
+                    histogram[key] = (histogram[key] ?: 0) + 1
+                }
+            }
+        }
+
+        medianCutPalette(histogram, (targetCount - selected.size).coerceAtLeast(0))
+            .forEach { selected.add(it) }
+        var fallback = 0
+        while (selected.size < targetCount) {
+            val value = fallback++ and 0xFF
+            selected.add(Color.rgb(value, value, value))
+        }
+        return selected.take(targetCount).toIntArray()
+    }
+
+    private fun mapRgbaToPalette(
+        rgba: ByteArray,
+        width: Int,
+        height: Int,
+        palette: IntArray,
+        ditherMode: DitherMode,
+        ditherStrength: Float,
+        options: EncodeOptions
+    ): ByteArray {
+        val pixelCount = width * height
+        val indexed = ByteArray(pixelCount)
+        val cache = HashMap<Int, Int>(2048)
+        val useErrorDiffusion = ditherMode == DitherMode.FLOYD_STEINBERG
+        val redBuffer = if (useErrorDiffusion) IntArray(pixelCount) else null
+        val greenBuffer = if (useErrorDiffusion) IntArray(pixelCount) else null
+        val blueBuffer = if (useErrorDiffusion) IntArray(pixelCount) else null
+        if (useErrorDiffusion) {
+            for (i in 0 until pixelCount) {
+                val offset = i * 4
+                redBuffer!![i] = rgba[offset].toInt() and 0xFF
+                greenBuffer!![i] = rgba[offset + 1].toInt() and 0xFF
+                blueBuffer!![i] = rgba[offset + 2].toInt() and 0xFF
+            }
+        }
+
+        val bayer = arrayOf(
+            intArrayOf(0, 8, 2, 10),
+            intArrayOf(12, 4, 14, 6),
+            intArrayOf(3, 11, 1, 9),
+            intArrayOf(15, 7, 13, 5)
+        )
+        for (y in 0 until height) {
+            for (x in 0 until width) {
+                val index = y * width + x
+                val offset = index * 4
+                var red = redBuffer?.get(index) ?: (rgba[offset].toInt() and 0xFF)
+                var green = greenBuffer?.get(index) ?: (rgba[offset + 1].toInt() and 0xFF)
+                var blue = blueBuffer?.get(index) ?: (rgba[offset + 2].toInt() and 0xFF)
+
+                if (isWingPixel(x, y, width, height, options)) {
+                    val quantized = quantizeWingColor(Color.rgb(red, green, blue), options.wingQuantizationLevels)
+                    red = Color.red(quantized)
+                    green = Color.green(quantized)
+                    blue = Color.blue(quantized)
+                }
+                if (ditherMode == DitherMode.ORDERED_LIGHT) {
+                    val threshold = ((bayer[y and 3][x and 3] - 7.5f) * 1.2f *
+                        ditherStrength.coerceIn(0f, 1f)).toInt()
+                    red = (red + threshold).coerceIn(0, 255)
+                    green = (green + threshold).coerceIn(0, 255)
+                    blue = (blue + threshold).coerceIn(0, 255)
+                }
+
+                val key = (red shl 16) or (green shl 8) or blue
+                val paletteIndex = cache[key] ?: findNearestPaletteIndex(red, green, blue, palette)
+                    .also { cache[key] = it }
+                indexed[index] = paletteIndex.toByte()
+
+                if (useErrorDiffusion) {
+                    val chosen = palette[paletteIndex]
+                    val errorRed = red - Color.red(chosen)
+                    val errorGreen = green - Color.green(chosen)
+                    val errorBlue = blue - Color.blue(chosen)
+                    distributeError(redBuffer!!, greenBuffer!!, blueBuffer!!,
+                        x + 1, y, width, height, errorRed, errorGreen, errorBlue, 7, 16)
+                    distributeError(redBuffer, greenBuffer, blueBuffer,
+                        x - 1, y + 1, width, height, errorRed, errorGreen, errorBlue, 3, 16)
+                    distributeError(redBuffer, greenBuffer, blueBuffer,
+                        x, y + 1, width, height, errorRed, errorGreen, errorBlue, 5, 16)
+                    distributeError(redBuffer, greenBuffer, blueBuffer,
+                        x + 1, y + 1, width, height, errorRed, errorGreen, errorBlue, 1, 16)
+                }
+            }
+        }
+        return indexed
+    }
+
     /**
      * يبني لوحة ألوان من 256 لوناً بالضبط (MANDATORY_COLOR_COUNT = 256)
      */

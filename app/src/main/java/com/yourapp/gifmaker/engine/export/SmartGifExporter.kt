@@ -1,7 +1,5 @@
 package com.yourapp.gifmaker.engine.export
 
-import android.graphics.Bitmap
-import android.graphics.Color
 import com.yourapp.gifmaker.engine.opengl.ExportBudgetResult
 import com.yourapp.gifmaker.engine.opengl.QifRenderSpec
 import com.yourapp.gifmaker.engine.opengl.verifyGifBudget
@@ -45,48 +43,30 @@ class AndroidGifEncoderBackend(
         require(width == QifRenderSpec.DEFAULT.sizePx && height == QifRenderSpec.DEFAULT.sizePx)
         require(framesRgba.size == QifRenderSpec.DEFAULT.totalFrames)
         val expectedBytes = width * height * 4
-        require(framesRgba.all { it.size == expectedBytes }) { "Every RGBA frame must be 320x320x4." }
-
-        val bitmaps = ArrayList<Bitmap>(framesRgba.size)
-        try {
-            val pixels = IntArray(width * height)
-            framesRgba.forEach { rgba ->
-                var offset = 0
-                for (i in pixels.indices) {
-                    val red = rgba[offset++].toInt() and 0xFF
-                    val green = rgba[offset++].toInt() and 0xFF
-                    val blue = rgba[offset++].toInt() and 0xFF
-                    val alpha = rgba[offset++].toInt() and 0xFF
-                    pixels[i] = Color.argb(alpha, red, green, blue)
-                }
-                val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                bitmap.setPixels(pixels, 0, width, 0, 0, width, height)
-                bitmaps.add(bitmap)
-            }
-
-            val ditherMode = if (profile.ditherStrength <= 0f) {
-                GifEncoderEngine.DitherMode.NONE
-            } else {
-                GifEncoderEngine.DitherMode.ORDERED_LIGHT
-            }
-            return encoder.encodeToBytes(
-                bitmaps,
-                GifEncoderEngine.EncodeOptions(
-                    width = width,
-                    height = height,
-                    fps = 10,
-                    ditherMode = ditherMode,
-                    useGlobal256Palette = true,
-                    paletteColorCount = profile.paletteColors,
-                    ditherStrength = profile.ditherStrength,
-                    wingQuantizationLevels = profile.wingQuantizationLevels,
-                    wingVerticalAxis = profile.wingVerticalAxis,
-                    wingCoreHalfExtent = profile.wingCoreHalfExtent
-                )
-            )
-        } finally {
-            bitmaps.forEach { if (!it.isRecycled) it.recycle() }
+        require(framesRgba.all { it.size == expectedBytes }) {
+            "Every RGBA frame must be 320x320x4."
         }
+
+        val ditherMode = if (profile.ditherStrength <= 0f) {
+            GifEncoderEngine.DitherMode.NONE
+        } else {
+            GifEncoderEngine.DitherMode.ORDERED_LIGHT
+        }
+        return encoder.encodeRgbaFramesToBytes(
+            framesRgba,
+            GifEncoderEngine.EncodeOptions(
+                width = width,
+                height = height,
+                fps = 10,
+                ditherMode = ditherMode,
+                useGlobal256Palette = true,
+                paletteColorCount = profile.paletteColors,
+                ditherStrength = profile.ditherStrength,
+                wingQuantizationLevels = profile.wingQuantizationLevels,
+                wingVerticalAxis = profile.wingVerticalAxis,
+                wingCoreHalfExtent = profile.wingCoreHalfExtent
+            )
+        )
     }
 }
 
@@ -135,7 +115,7 @@ class SmartGifExporter(
             lastProfile = activeProfile
             val budget = verifyGifBudget(encoded, spec)
             if (budget is ExportBudgetResult.WithinBudget) {
-                return SmartGifExportResult(encoded, budget, profile, index + 1)
+                return SmartGifExportResult(encoded, budget, activeProfile, index + 1)
             }
         }
 
