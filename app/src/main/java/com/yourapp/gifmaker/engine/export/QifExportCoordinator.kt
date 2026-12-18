@@ -187,6 +187,10 @@ class QifExportCoordinator(
         fun createGles(
             spec: QifRenderSpec = QifRenderSpec.DEFAULT,
             calligraphyBitmap: Bitmap? = null,
+            calligraphyOffsetXPx: Float = 0f,
+            calligraphyOffsetYPx: Float = 0f,
+            calligraphyRotationDegrees: Float = 0f,
+            calligraphyScale: Float = 1f,
             paletteArgb: IntArray = intArrayOf(
                 0xFF252A31.toInt(), 0xFF77818C.toInt(),
                 0xFFE6EBF0.toInt(), 0xFFFFFFFF.toInt()
@@ -199,6 +203,10 @@ class QifExportCoordinator(
             val pipeline = QifGlesPipelineFactory.create(
                 spec = spec,
                 calligraphyBitmap = calligraphyBitmap,
+                calligraphyOffsetXPx = calligraphyOffsetXPx,
+                calligraphyOffsetYPx = calligraphyOffsetYPx,
+                calligraphyRotationDegrees = calligraphyRotationDegrees,
+                calligraphyScale = calligraphyScale,
                 paletteArgb = paletteArgb,
                 metallic = metallic,
                 roughness = roughness,
