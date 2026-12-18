@@ -5,8 +5,6 @@ import android.opengl.Matrix
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
-import kotlin.math.max
-import kotlin.math.min
 
 /**
  * Actual GLES 3.0 toroidal bezel renderer.
