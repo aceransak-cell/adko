@@ -198,14 +198,10 @@ class GifEncoderEngine {
             }
         }
 
-        counts.entries
-            .asSequence()
-            .sortedByDescending { it.value }
-            .forEach { entry ->
-                if (selected.size < targetCount) selected.add(entry.key)
-            }
+        val adaptiveColors = medianCutPalette(counts, (targetCount - selected.size).coerceAtLeast(0))
+        adaptiveColors.forEach { selected.add(it) }
 
-        // Deterministic fallback for unusually flat inputs; always produce 256 entries.
+        // Deterministic fallback for unusually flat inputs; always produce the requested table size.
         var fallback = 0
         while (selected.size < targetCount) {
             val value = fallback++ and 0xFF
@@ -293,6 +289,58 @@ class GifEncoderEngine {
         }
 
         return out
+    }
+
+    private data class PalettePoint(val red: Int, val green: Int, val blue: Int, val weight: Int)
+
+    /** Weighted Median Cut: split the box with the largest weighted channel range. */
+    private fun medianCutPalette(histogram: Map<Int, Int>, targetColors: Int): List<Int> {
+        if (targetColors <= 0 || histogram.isEmpty()) return emptyList()
+        val initial = histogram.map { (color, weight) ->
+            PalettePoint(Color.red(color), Color.green(color), Color.blue(color), weight.coerceAtLeast(1))
+        }
+        val boxes = mutableListOf(initial)
+        while (boxes.size < targetColors) {
+            val splitIndex = boxes.indices.filter { boxes[it].size > 1 }.maxByOrNull { index ->
+                val points = boxes[index]
+                val totalWeight = points.sumOf { it.weight.toLong() }
+                val maxRange = maxOf(channelRange(points, 0), channelRange(points, 1), channelRange(points, 2))
+                totalWeight * maxRange.toLong()
+            } ?: break
+            val box = boxes.removeAt(splitIndex)
+            val ranges = intArrayOf(channelRange(box, 0), channelRange(box, 1), channelRange(box, 2))
+            val channel = ranges.indices.maxByOrNull { ranges[it] } ?: 0
+            val sorted = box.sortedBy { channelValue(it, channel) }
+            val totalWeight = sorted.sumOf { it.weight.toLong() }
+            var accumulated = 0L
+            var cut = 1
+            for (index in 0 until sorted.lastIndex) {
+                accumulated += sorted[index].weight.toLong()
+                cut = index + 1
+                if (accumulated * 2L >= totalWeight) break
+            }
+            cut = cut.coerceIn(1, sorted.lastIndex)
+            boxes.add(sorted.subList(0, cut))
+            boxes.add(sorted.subList(cut, sorted.size))
+        }
+        return boxes.map { box ->
+            val total = box.sumOf { it.weight.toLong() }.coerceAtLeast(1L)
+            val red = (box.sumOf { it.red.toLong() * it.weight } / total).toInt()
+            val green = (box.sumOf { it.green.toLong() * it.weight } / total).toInt()
+            val blue = (box.sumOf { it.blue.toLong() * it.weight } / total).toInt()
+            Color.rgb(red, green, blue)
+        }
+    }
+
+    private fun channelValue(point: PalettePoint, channel: Int): Int = when (channel) {
+        0 -> point.red
+        1 -> point.green
+        else -> point.blue
+    }
+
+    private fun channelRange(points: List<PalettePoint>, channel: Int): Int {
+        val values = points.map { channelValue(it, channel) }
+        return (values.maxOrNull() ?: 0) - (values.minOrNull() ?: 0)
     }
 
     private fun isWingPixel(x: Int, y: Int, width: Int, height: Int, options: EncodeOptions): Boolean {
