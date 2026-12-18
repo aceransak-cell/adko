@@ -603,13 +603,32 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         preferredDither = GifEncoderEngine.DitherMode.ORDERED_LIGHT
                     )
                 }
+            } catch (cancelled: CancellationException) {
+                _uiState.update { it.copy(isRendering = false, progressText = "", statusMessage = "تم إلغاء التصدير") }
+                throw cancelled
+            } catch (_: OutOfMemoryError) {
+                _uiState.update { it.copy(isRendering = false, progressText = "", statusMessage = "نفدت الذاكرة أثناء ضغط GIF") }
+                return@launch
+            } catch (error: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isRendering = false,
+                        progressText = "",
+                        statusMessage = "فشل ترميز GIF: ${error.localizedMessage ?: "خطأ غير معروف"}"
+                    )
+                }
+                return@launch
             } finally {
                 BatchRenderManager.recycleFrames(renderedFrames)
             }
 
             val savedUri = if (result.withinBudget) {
-                withContext(Dispatchers.IO) {
-                    MediaStoreSaver.saveGif(getApplication(), result.bytes)
+                try {
+                    withContext(Dispatchers.IO) {
+                        MediaStoreSaver.saveGif(getApplication(), result.bytes)
+                    }
+                } catch (_: Exception) {
+                    null
                 }
             } else {
                 null
