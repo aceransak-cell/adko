@@ -44,17 +44,17 @@ object GifSizeBudgetGuard {
     }
 
     private data class Profile(
-        val requestedColors: Int,
+        val wingQuantizationLevels: Int,
         val ditherStrength: Float
     )
 
     private val profiles = listOf(
         Profile(256, 0.65f),
-        Profile(192, 0.45f),
-        Profile(128, 0.30f),
-        Profile(96, 0.15f),
-        Profile(64, 0.05f),
-        Profile(32, 0f)
+        Profile(128, 0.45f),
+        Profile(64, 0.30f),
+        Profile(32, 0.15f),
+        Profile(16, 0.05f),
+        Profile(8, 0f)
     )
 
     fun encodeWithinBudget(
@@ -93,13 +93,14 @@ object GifSizeBudgetGuard {
                     fps = RenderConfig.FPS,
                     ditherMode = mode,
                     useGlobal256Palette = true,
-                    paletteColorCount = profile.requestedColors,
-                    ditherStrength = profile.ditherStrength
+                    paletteColorCount = 256,
+                    ditherStrength = profile.ditherStrength,
+                    wingQuantizationLevels = profile.wingQuantizationLevels
                 )
             )
             lastBytes = encoded
             lastDither = mode
-            lastColors = Integer.highestOneBit(profile.requestedColors)
+            lastColors = 256
 
             if (encoded.size.toLong() <= maxBytes) {
                 return ExportResult(
