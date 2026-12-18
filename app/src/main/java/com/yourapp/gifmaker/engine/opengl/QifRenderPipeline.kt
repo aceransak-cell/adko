@@ -2,7 +2,6 @@ package com.yourapp.gifmaker.engine.opengl
 
 import android.opengl.GLES30
 import java.nio.ByteBuffer
-import java.util.TreeMap
 
 /** Mirror pass draws only the media and its mirrored wings; no metal or glyphs. */
 interface QifMirrorBlurPass {
@@ -134,17 +133,22 @@ class QifRenderPipeline(
                     width = spec.sizePx,
                     height = spec.sizePx
                 )
+                GLES30.glEnable(GLES30.GL_DEPTH_TEST)
+                GLES30.glDepthFunc(GLES30.GL_LEQUAL)
+                GLES30.glDepthMask(true)
                 frameEngine3D.renderMetallicRing(
                     timeSeconds = timeSeconds,
                     thicknessRatio = thicknessRatioProvider(frameIndex, timeSeconds),
                     environmentTextureId = environmentTextureId,
                     innerMaskTextureId = innerMaskTextureId
                 )
+                GLES30.glDisable(GLES30.GL_DEPTH_TEST)
                 calligraphyEngine.renderOverlay(
                     timeSeconds = timeSeconds,
                     targetWidth = spec.sizePx,
                     targetHeight = spec.sizePx
                 )
+                GLES30.glDisable(GLES30.GL_DEPTH_TEST)
                 readback.endPass()
 
                 // Never overwrite an in-flight PBO. Drain completed slots and retry.
