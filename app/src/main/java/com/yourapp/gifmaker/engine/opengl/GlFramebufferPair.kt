@@ -13,6 +13,7 @@ class GlFramebufferPair(
     data class Target(val framebufferId: Int, val textureId: Int)
 
     private val targets = arrayOf(Target(0, 0), Target(0, 0))
+    private val depthRenderbuffers = IntArray(2)
     private var writeIndex = 0
     private var initialized = false
     private var ownerThreadId: Long? = null
@@ -58,6 +59,24 @@ class GlFramebufferPair(
                     texture[0],
                     0
                 )
+                val depth = IntArray(1)
+                GLES30.glGenRenderbuffers(1, depth, 0)
+                check(depth[0] != 0) { "Failed to allocate depth renderbuffer $index." }
+                depthRenderbuffers[index] = depth[0]
+                GLES30.glBindRenderbuffer(GLES30.GL_RENDERBUFFER, depth[0])
+                GLES30.glRenderbufferStorage(
+                    GLES30.GL_RENDERBUFFER,
+                    GLES30.GL_DEPTH_COMPONENT16,
+                    width,
+                    height
+                )
+                GLES30.glFramebufferRenderbuffer(
+                    GLES30.GL_FRAMEBUFFER,
+                    GLES30.GL_DEPTH_ATTACHMENT,
+                    GLES30.GL_RENDERBUFFER,
+                    depth[0]
+                )
+                GLES30.glBindRenderbuffer(GLES30.GL_RENDERBUFFER, 0)
                 val status = GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER)
                 check(status == GLES30.GL_FRAMEBUFFER_COMPLETE) {
                     "FBO $index is incomplete: 0x${Integer.toHexString(status)}."
@@ -120,6 +139,9 @@ class GlFramebufferPair(
         val textures = targets.map { it.textureId }.filter { it != 0 }.toIntArray()
         if (framebuffers.isNotEmpty()) GLES30.glDeleteFramebuffers(framebuffers.size, framebuffers, 0)
         if (textures.isNotEmpty()) GLES30.glDeleteTextures(textures.size, textures, 0)
+        val depths = depthRenderbuffers.filter { it != 0 }.toIntArray()
+        if (depths.isNotEmpty()) GLES30.glDeleteRenderbuffers(depths.size, depths, 0)
+        depthRenderbuffers.fill(0)
         for (i in targets.indices) targets[i] = Target(0, 0)
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
