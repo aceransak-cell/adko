@@ -99,6 +99,8 @@ class OffscreenPboRing(
 
         val fence = GLES30.glFenceSync(GLES30.GL_SYNC_GPU_COMMANDS_COMPLETE, 0)
         check(fence != 0L) { "glFenceSync failed for frame $frameIndex." }
+        // A pbuffer has no swap operation to flush the command stream for us.
+        GLES30.glFlush()
         slot.fence = fence
         slot.frameIndex = frameIndex
         slot.pending = true
