@@ -61,6 +61,7 @@ class QifExportCoordinator(
 
     fun deleteTexture(textureId: Int): CompletableFuture<Unit> {
         check(!closed.get()) { "Export coordinator is closed." }
+        check(eglStarted.get()) { "Start the EGL session before deleting textures." }
         return eglThread.execute {
             if (ownedTextureIds.remove(textureId)) GlesBitmapTextureUploader.delete(textureId)
             Unit
