@@ -79,14 +79,17 @@ class GlesMetallicRingEngine(
     ) {
         checkReady()
         require(environmentTextureId >= 0 && innerMaskTextureId >= 0)
-        val thickness = thicknessRatio.coerceIn(0.012f, 0.18f)
+        // The fixed 160 px outer radius leaves the entire 3..12 px bezel thickness inward.
+        val thickness = thicknessRatio.coerceIn(3f / 160f, 12f / 160f)
         val majorRadius = 1f - thickness * 0.5f
         val minorRadius = thickness * 0.5f
 
         Matrix.setIdentityM(model, 0)
         Matrix.rotateM(model, 0, (timeSeconds * 1.8f) % 360f, 0f, 0f, 1f)
         Matrix.rotateM(model, 0, 7f, 1f, 0f, 0f)
-        Matrix.perspectiveM(projection, 0, 38f, 1f, 0.1f, 10f)
+        // Orthographic projection maps the world-space outer radius 1.0 to 160 px.
+        // Depth, bevel and reflections remain genuinely 3D; only framing is fixed.
+        Matrix.orthoM(projection, 0, -1f, 1f, -1f, 1f, 0.1f, 10f)
         Matrix.setLookAtM(view, 0, 0f, 0f, 3.15f, 0f, 0f, 0f, 0f, 1f, 0f)
         Matrix.multiplyMM(viewProjection, 0, projection, 0, view, 0)
         Matrix.multiplyMM(mvp, 0, viewProjection, 0, model, 0)
