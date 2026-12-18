@@ -6,6 +6,8 @@ import java.util.TreeMap
 
 /** Mirror pass draws only the media and its mirrored wings; no metal or glyphs. */
 interface QifMirrorBlurPass {
+    fun create() {}
+    fun release() {}
     fun render(
         sourceTextureId: Int,
         targetFramebuffer: Int,
@@ -20,6 +22,8 @@ interface QifMirrorBlurPass {
 
 /** Copies the mirror FBO texture into the final FBO before 3D and calligraphy overlays. */
 interface QifTextureCopyPass {
+    fun create() {}
+    fun release() {}
     fun render(sourceTextureId: Int, targetFramebuffer: Int, width: Int, height: Int)
 }
 
@@ -48,6 +52,8 @@ class QifRenderPipeline(
         checkCurrentGlThread()
         readback.initialize()
         try {
+            mirrorPass.create()
+            copyPass.create()
             frameEngine3D.create()
             calligraphyEngine.create()
             this.environmentTextureId = environmentTextureId
@@ -56,6 +62,8 @@ class QifRenderPipeline(
         } catch (error: Throwable) {
             runCatching { calligraphyEngine.release() }
             runCatching { frameEngine3D.release() }
+            runCatching { copyPass.release() }
+            runCatching { mirrorPass.release() }
             readback.release()
             throw error
         }
@@ -177,8 +185,16 @@ class QifRenderPipeline(
             try {
                 frameEngine3D.release()
             } finally {
-                readback.release()
-                prepared = false
+                try {
+                    copyPass.release()
+                } finally {
+                    try {
+                        mirrorPass.release()
+                    } finally {
+                        readback.release()
+                        prepared = false
+                    }
+                }
             }
         }
     }
