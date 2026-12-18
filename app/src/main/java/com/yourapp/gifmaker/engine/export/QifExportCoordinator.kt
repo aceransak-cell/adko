@@ -85,7 +85,7 @@ class QifExportCoordinator(
         sourceTextureId: Int,
         sourceWidth: Int,
         sourceHeight: Int,
-        thicknessRatioProvider: (frameIndex: Int, timeSeconds: Float) -> Float,
+        thicknessRatioProvider: (frameIndex: Int, timeSeconds: Float) -> Float = { _, _ -> 6f / 160f },
         onProgress: (completedFrames: Int, totalFrames: Int) -> Unit = { _, _ -> }
     ): CompletableFuture<SmartGifExportResult> {
         check(!closed.get()) { "Export coordinator is closed." }
