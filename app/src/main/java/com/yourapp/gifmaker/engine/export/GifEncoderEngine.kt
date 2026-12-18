@@ -28,8 +28,15 @@ class GifEncoderEngine {
         val fps: Int = RenderConfig.FPS,
         val loopCount: Int = 0, // 0 = تكرار لا نهائي
         val ditherMode: DitherMode = DitherMode.ORDERED_LIGHT,
-        val useGlobal256Palette: Boolean = true
+        val useGlobal256Palette: Boolean = true,
+        val paletteColorCount: Int = 256,
+        val ditherStrength: Float = 0.65f
     )
+
+    private fun normalizePaletteSize(requested: Int): Int {
+        require(requested in 2..256) { "Palette color count must be between 2 and 256." }
+        return Integer.highestOneBit(requested).coerceAtLeast(2)
+    }
 
     fun encodeToBytes(
         frames: List<Bitmap>,
@@ -50,9 +57,10 @@ class GifEncoderEngine {
         val h = options.height
         val delayCentiseconds = max(1, (100f / options.fps.coerceAtLeast(1)).toInt()) // 10 FPS -> 10 cs (100ms)
 
-        // بناء لوحة 256 لوناً (إجباري 256 لوناً دائماً)
+        val paletteSize = normalizePaletteSize(options.paletteColorCount)
+        val paletteBits = Integer.numberOfTrailingZeros(paletteSize)
         val globalPalette = if (options.useGlobal256Palette) {
-            buildMandatory256Palette(frames)
+            buildPalette(frames, paletteSize)
         } else {
             null
         }
@@ -67,7 +75,7 @@ class GifEncoderEngine {
         val gctFlag = if (globalPalette != null) 1 else 0
         val colorRes = 7 // 8 bits per channel
         val sortFlag = 0
-        val gctSize = 7 // 2^(7+1) = 256 colors (إجباري)
+        val gctSize = paletteBits - 1
         val packedLsd = (gctFlag shl 7) or (colorRes shl 4) or (sortFlag shl 3) or gctSize
         output.write(packedLsd)
         output.write(0) // Background Color Index
@@ -75,7 +83,7 @@ class GifEncoderEngine {
 
         // 3. Global Color Table (256 * 3 = 768 bytes)
         if (globalPalette != null) {
-            writePalette256(output, globalPalette)
+            writePalette(output, globalPalette, paletteSize)
         }
 
         // 4. Netscape Looping Extension
@@ -96,8 +104,8 @@ class GifEncoderEngine {
                 frame
             }
 
-            val palette = globalPalette ?: buildMandatory256Palette(listOf(scaled))
-            val indexedPixels = mapBitmapTo256Palette(scaled, palette, options.ditherMode)
+            val palette = globalPalette ?: buildPalette(listOf(scaled), paletteSize)
+            val indexedPixels = mapBitmapToPalette(scaled, palette, options.ditherMode, options.ditherStrength)
 
             // Graphic Control Extension (Delay = 100ms عند 10 FPS)
             output.write(0x21)
@@ -116,16 +124,16 @@ class GifEncoderEngine {
             writeShortLE(output, h)
 
             val lctFlag = if (globalPalette == null) 1 else 0
-            val lctSize = 7 // 256 ألوان
+            val lctSize = paletteBits - 1
             val packedImg = (lctFlag shl 7) or lctSize
             output.write(packedImg)
 
             if (globalPalette == null) {
-                writePalette256(output, palette)
+                writePalette(output, palette, paletteSize)
             }
 
-            // LZW Image Data (minimum code size = 8 لـ 256 لوناً)
-            writeLzwImageData(output, minCodeSize = 8, pixels = indexedPixels)
+            // GIF LZW minimum code size follows the active power-of-two palette.
+            writeLzwImageData(output, minCodeSize = max(2, paletteBits), pixels = indexedPixels)
 
             if (scaled !== frame && !scaled.isRecycled) {
                 scaled.recycle()
@@ -140,15 +148,19 @@ class GifEncoderEngine {
     /**
      * يبني لوحة ألوان من 256 لوناً بالضبط (MANDATORY_COLOR_COUNT = 256)
      */
-    fun buildMandatory256Palette(frames: List<Bitmap>): IntArray {
-        val targetCount = RenderConfig.MANDATORY_COLOR_COUNT
-        require(targetCount == 256) { "GIF global palette must contain exactly 256 entries." }
+    fun buildMandatory256Palette(frames: List<Bitmap>): IntArray = buildPalette(frames, 256)
+
+    fun buildPalette(frames: List<Bitmap>, targetCount: Int): IntArray {
+        require(targetCount in 2..256 && (targetCount and (targetCount - 1)) == 0) {
+            "GIF palette size must be a power of two between 2 and 256."
+        }
 
         // Reserve 48 neutral chrome values across the full luminance range.
         // The remaining entries are selected from the actual rendered frames.
         val selected = LinkedHashSet<Int>(targetCount)
-        for (i in 0 until 48) {
-            val value = (i * 255 / 47).coerceIn(0, 255)
+        val neutralCount = (targetCount / 5).coerceIn(8, 48)
+        for (i in 0 until neutralCount) {
+            val value = (i * 255 / (neutralCount - 1).coerceAtLeast(1)).coerceIn(0, 255)
             selected.add(Color.rgb(value, value, value))
         }
 
@@ -192,10 +204,11 @@ class GifEncoderEngine {
         return selected.take(targetCount).toIntArray()
     }
 
-    private fun mapBitmapTo256Palette(
+    private fun mapBitmapToPalette(
         bitmap: Bitmap,
         palette: IntArray,
-        ditherMode: DitherMode
+        ditherMode: DitherMode,
+        ditherStrength: Float
     ): ByteArray {
         val w = bitmap.width
         val h = bitmap.height
@@ -230,7 +243,7 @@ class GifEncoderEngine {
                 var b = bBuf[idx].coerceIn(0, 255)
 
                 if (ditherMode == DitherMode.ORDERED_LIGHT) {
-                    val threshold = ((bayer4[y and 3][x and 3] - 7.5f) * 1.2f).toInt()
+                    val threshold = ((bayer4[y and 3][x and 3] - 7.5f) * 1.2f * ditherStrength.coerceIn(0f, 1f)).toInt()
                     r = (r + threshold).coerceIn(0, 255)
                     g = (g + threshold).coerceIn(0, 255)
                     b = (b + threshold).coerceIn(0, 255)
@@ -303,8 +316,8 @@ class GifEncoderEngine {
         return bestIdx
     }
 
-    private fun writePalette256(output: OutputStream, palette: IntArray) {
-        for (i in 0 until RenderConfig.MANDATORY_COLOR_COUNT) {
+    private fun writePalette(output: OutputStream, palette: IntArray, colorCount: Int) {
+        for (i in 0 until colorCount) {
             val c = palette.getOrElse(i) { Color.BLACK }
             output.write(Color.red(c))
             output.write(Color.green(c))
