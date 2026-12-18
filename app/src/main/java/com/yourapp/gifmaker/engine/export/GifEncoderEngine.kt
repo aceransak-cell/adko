@@ -379,7 +379,7 @@ class GifEncoderEngine {
                     emitCode(prefix)
                     if (nextCode <= maxCode) {
                         codeTable[key] = nextCode++
-                        if (nextCode > (1 shl codeSize) && codeSize < 12) {
+                        if (nextCode >= (1 shl codeSize) && codeSize < 12) {
                             codeSize++
                         }
                     } else {
