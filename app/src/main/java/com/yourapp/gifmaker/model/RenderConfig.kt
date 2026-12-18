@@ -28,7 +28,7 @@ object RenderConfig {
     const val MANDATORY_COLOR_COUNT = 256
 
     // الحد الأقصى لحجم الملف: 2.4 ميجابايت
-    const val MAX_FILE_SIZE_BYTES: Long = (2.4 * 1024 * 1024).toLong() // 2,516,582 bytes
+    const val MAX_FILE_SIZE_BYTES: Long = 2_400_000L // 2.4 MB (decimal bytes)
 
     fun innerRadiusForThickness(thicknessPx: Float): Float {
         val clamped = thicknessPx.coerceIn(MIN_BEZEL_THICKNESS, MAX_BEZEL_THICKNESS)
