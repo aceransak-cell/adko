@@ -13,13 +13,16 @@ import java.nio.ByteOrder
  * No blur pass is applied to this layer.
  */
 class GlesCalligraphyOverlayEngine(
-    private val source: Bitmap?,
+    source: Bitmap?,
     private val offsetXPx: Float = 0f,
     private val offsetYPx: Float = 0f,
     private val rotationDegrees: Float = 0f,
     private val scale: Float = 1f,
     private val maxDimensionFraction: Float = 0.72f
 ) : CalligraphyEngine {
+    private var sourceBitmap: Bitmap? = source
+    private var sourceWidth = 0
+    private var sourceHeight = 0
     private var program = 0
     private var textureId = 0
     private var vertexBuffer = 0
@@ -30,7 +33,9 @@ class GlesCalligraphyOverlayEngine(
         check(program == 0) { "Calligraphy engine is already created." }
         checkCurrentContext()
         ownerThread = Thread.currentThread().id
-        val bitmap = source?.takeUnless { it.isRecycled } ?: return
+        val bitmap = sourceBitmap?.takeUnless { it.isRecycled } ?: return
+        sourceWidth = bitmap.width
+        sourceHeight = bitmap.height
         program = linkProgram(VERTEX_SHADER, FRAGMENT_SHADER)
 
         val texture = IntArray(1)
@@ -43,6 +48,8 @@ class GlesCalligraphyOverlayEngine(
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
         GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bitmap, 0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+        // The GL texture owns the pixels now; do not retain the potentially large Bitmap.
+        sourceBitmap = null
 
         val vertices = floatArrayOf(
             -0.5f, -0.5f, 0f, 1f,
@@ -64,10 +71,10 @@ class GlesCalligraphyOverlayEngine(
 
     override fun renderOverlay(timeSeconds: Float, targetWidth: Int, targetHeight: Int) {
         checkReady()
-        if (textureId == 0 || source == null || source.isRecycled) return
+        if (textureId == 0 || sourceWidth <= 0 || sourceHeight <= 0) return
         require(targetWidth > 0 && targetHeight > 0)
 
-        val sourceAspect = source.width.toFloat() / source.height.toFloat()
+        val sourceAspect = sourceWidth.toFloat() / sourceHeight.toFloat()
         val maxExtent = maxDimensionFraction.coerceIn(0.1f, 0.95f)
         var width = maxExtent
         var height = maxExtent
@@ -119,6 +126,9 @@ class GlesCalligraphyOverlayEngine(
         textureId = 0
         vertexBuffer = 0
         program = 0
+        sourceWidth = 0
+        sourceHeight = 0
+        sourceBitmap = null
         ownerThread = null
     }
 
