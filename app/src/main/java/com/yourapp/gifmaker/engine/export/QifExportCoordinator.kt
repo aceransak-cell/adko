@@ -128,6 +128,8 @@ class QifExportCoordinator(
         thicknessRatioProvider: (frameIndex: Int, timeSeconds: Float) -> Float = { _, _ -> 6f / 160f },
         onProgress: (completedFrames: Int, totalFrames: Int) -> Unit = { _, _ -> }
     ): CompletableFuture<SmartGifExportResult> {
+        check(!closed.get()) { "Export coordinator is closed." }
+        check(prepared.get()) { "Call prepare() before rendering Bitmap frames." }
         check(sourceFrames.size == QifRenderSpec.DEFAULT.totalFrames) {
             "Exactly ${QifRenderSpec.DEFAULT.totalFrames} source frames are required."
         }
@@ -175,10 +177,13 @@ class QifExportCoordinator(
             }
         } finally {
             encoderExecutor.shutdown()
-            if (!encoderExecutor.awaitTermination(30, TimeUnit.SECONDS)) {
-                encoderExecutor.shutdownNow()
+            try {
+                if (!encoderExecutor.awaitTermination(30, TimeUnit.SECONDS)) {
+                    encoderExecutor.shutdownNow()
+                }
+            } finally {
+                eglThread.close()
             }
-            eglThread.close()
         }
     }
 
