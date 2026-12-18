@@ -9,9 +9,8 @@ import androidx.lifecycle.viewModelScope
 import com.yourapp.gifmaker.engine.calligraphy.CalligraphyImporter
 import com.yourapp.gifmaker.engine.calligraphy.CalligraphyColorizer
 import com.yourapp.gifmaker.engine.calligraphy.FrameMotionEngine
-import com.yourapp.gifmaker.engine.export.GifEncoderEngine
-import com.yourapp.gifmaker.engine.export.GifSizeBudgetGuard
 import com.yourapp.gifmaker.engine.export.MediaStoreSaver
+import com.yourapp.gifmaker.engine.export.QifExportCoordinator
 import com.yourapp.gifmaker.engine.pipeline.BatchRenderManager
 import com.yourapp.gifmaker.engine.pipeline.FrameLayerComposer
 import com.yourapp.gifmaker.engine.pipeline.VideoFrameExtractor
@@ -25,6 +24,7 @@ import com.yourapp.gifmaker.model.MirrorMode
 import com.yourapp.gifmaker.model.RenderConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -531,6 +531,45 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             _uiState.update { it.copy(isPlayingPreview = false) }
         }
     }
+    private fun buildMetalEnvironmentMap(palette: IntArray): Bitmap {
+        val width = 256
+        val height = 128
+        val colors = palette.ifEmpty { intArrayOf(Color.DKGRAY, Color.GRAY, Color.LTGRAY, Color.WHITE) }
+        val pixels = IntArray(width * height)
+        for (y in 0 until height) {
+            val vertical = y.toFloat() / (height - 1).toFloat()
+            val band = when {
+                vertical < 0.16f -> 0.18f
+                vertical < 0.23f -> 1.65f
+                vertical < 0.47f -> 0.42f
+                vertical < 0.54f -> 1.28f
+                vertical < 0.82f -> 0.34f
+                else -> 0.12f
+            }
+            for (x in 0 until width) {
+                val position = x.toFloat() / (width - 1).toFloat() * (colors.size - 1)
+                val lower = position.toInt().coerceIn(0, colors.lastIndex)
+                val upper = (lower + 1).coerceAtMost(colors.lastIndex)
+                val blend = position - lower
+                val wave = 0.88f + 0.12f * kotlin.math.cos(x.toFloat() / width * 6.2831853f)
+                val factor = (band * wave).coerceIn(0f, 1.8f)
+                val a = colors[lower]
+                val b = colors[upper]
+                val red = (Color.red(a) * (1f - blend) + Color.red(b) * blend) * factor
+                val green = (Color.green(a) * (1f - blend) + Color.green(b) * blend) * factor
+                val blue = (Color.blue(a) * (1f - blend) + Color.blue(b) * blend) * factor
+                pixels[y * width + x] = Color.rgb(
+                    red.toInt().coerceIn(0, 255),
+                    green.toInt().coerceIn(0, 255),
+                    blue.toInt().coerceIn(0, 255)
+                )
+            }
+        }
+        return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply {
+            setPixels(pixels, 0, width, 0, 0, width, height)
+        }
+    }
+
     fun exportGif() {
         stopPreviewPlayback()
         if (_uiState.value.isRendering) return
@@ -540,115 +579,133 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             _uiState.update {
                 it.copy(
                     isRendering = true,
-                    progressText = "تجهيز الإطارات (${state.frameCount} إطار @ ${state.fps} FPS)...",
+                    progressText = "تهيئة EGL والرندر ثلاثي الأبعاد...",
                     statusMessage = null
                 )
             }
 
-            val palette = SmartGradientPalette.generate(
-                baseColor = state.baseColorArgb,
-                colorCount = state.gradientColorCount,
-                metallicBoost = state.metallic
-            )
-
-            val renderedFrames = BatchRenderManager.renderAllFrames(
-                sourceFrames = sourceFrames,
-                totalFrames = state.frameCount,
-                buildRequest = { idx, srcFrame ->
-                    val cachedFrameCalligraphy = getOrBuildStylizedCalligraphy(state, idx, palette)
-                    FrameLayerComposer.ComposeRequest(
-                        frameIndex = idx,
-                        totalFrames = state.frameCount,
-                        baseMediaFrame = srcFrame,
-                        mirrorMode = state.mirrorMode,
-                        frameStyle = state.frameStyle,
-                        frameMotionPreset = state.frameMotionPreset,
-                        baseBezelThicknessPx = state.bezelThicknessPx,
-                        baseBezelAngleDeg = state.bezelBaseAngleDeg,
-                        calligraphyBitmap = state.calligraphyBitmap,
-                        preStyledCalligraphyBitmap = cachedFrameCalligraphy,
-                        recyclePreStyledCalligraphyBitmap = cachedFrameCalligraphy != null,
-                        calligraphyMotionPreset = state.calligraphyMotionPreset,
-                        calligraphyOffsetX = state.calligraphyOffsetX,
-                        calligraphyOffsetY = state.calligraphyOffsetY,
-                        calligraphyRotationDeg = state.calligraphyRotationDeg,
-                        calligraphyScale = state.calligraphyScale,
-                        applySmartGradientToCalligraphy = state.applySmartGradientToCalligraphy,
-                        applyChromeSheenToCalligraphy = state.applyChromeSheenToCalligraphy,
-                        applyLiquidToCalligraphy = state.applyLiquidToCalligraphy,
-                        calligraphyEngraved = state.calligraphyEngraved,
-                        chromeFinishMode = state.chromeFinishMode,
-                        enableLiquidMetalBand = state.enableLiquidMetalBand,
-                        palette = palette,
-                        metallic = state.metallic,
-                        roughness = state.roughness,
-                        specularIntensity = state.specularIntensity
-                    )
-                },
-                onFrameRendered = { current, total, _ ->
-                    _uiState.update {
-                        it.copy(progressText = "معالجة الإطار $current من $total...")
+            var coordinator: QifExportCoordinator? = null
+            var environmentMap: Bitmap? = null
+            var styledCalligraphy: Bitmap? = null
+            try {
+                val palette = SmartGradientPalette.generate(
+                    baseColor = state.baseColorArgb,
+                    colorCount = state.gradientColorCount,
+                    metallicBoost = state.metallic
+                )
+                val exportSources = when {
+                    sourceFrames.isEmpty() -> throw IllegalStateException("لا توجد وسائط مصدر للتصدير.")
+                    sourceFrames.size == RenderConfig.FRAME_COUNT -> sourceFrames
+                    else -> List(RenderConfig.FRAME_COUNT) { index ->
+                        sourceFrames[index % sourceFrames.size]
                     }
                 }
-            )
 
-            _uiState.update { it.copy(progressText = "ضغط وتصدير GIF (256 لوناً، حد 2.4 MB)...") }
+                environmentMap = withContext(Dispatchers.Default) {
+                    buildMetalEnvironmentMap(palette)
+                }
+                styledCalligraphy = withContext(Dispatchers.Default) {
+                    getOrBuildStylizedCalligraphy(state, 0, palette)
+                }
 
-            val result = try {
-                withContext(Dispatchers.Default) {
-                    GifSizeBudgetGuard.encodeWithinBudget(
-                        frames = renderedFrames,
-                        maxBytes = RenderConfig.MAX_FILE_SIZE_BYTES,
-                        fps = state.fps,
-                        preferredDither = GifEncoderEngine.DitherMode.ORDERED_LIGHT
+                coordinator = QifExportCoordinator.createGles(
+                    calligraphyBitmap = styledCalligraphy,
+                    calligraphyOffsetXPx = state.calligraphyOffsetX,
+                    calligraphyOffsetYPx = state.calligraphyOffsetY,
+                    calligraphyRotationDegrees = state.calligraphyRotationDeg,
+                    calligraphyScale = state.calligraphyScale,
+                    paletteArgb = palette,
+                    metallic = state.metallic,
+                    roughness = state.roughness,
+                    specularIntensity = state.specularIntensity
+                )
+
+                val result = withContext(Dispatchers.Default) {
+                    val environmentTextureId = coordinator!!.uploadBitmap(environmentMap!!).get()
+                    environmentMap?.recycle()
+                    environmentMap = null
+
+                    coordinator!!.prepare(environmentTextureId, 0).get()
+                    // Calligraphy pixels have been uploaded to their owned GL texture.
+                    styledCalligraphy?.let { if (!it.isRecycled) it.recycle() }
+                    styledCalligraphy = null
+
+                    _uiState.update {
+                        it.copy(progressText = "رندر 60 إطاراً عبر EGL14 وOpenGL ES 3.0...")
+                    }
+                    coordinator!!.renderBitmapsAndEncode(
+                        sourceFrames = exportSources,
+                        thicknessRatioProvider = { frameIndex, _ ->
+                            val motion = FrameMotionEngine.evaluate(
+                                frameIndex = frameIndex,
+                                totalFrames = RenderConfig.FRAME_COUNT,
+                                preset = state.frameMotionPreset,
+                                baseThicknessPx = state.bezelThicknessPx,
+                                baseAngleDeg = state.bezelBaseAngleDeg
+                            )
+                            motion.effectiveThicknessPx / RenderConfig.OUTER_RADIUS
+                        },
+                        onProgress = { completed, total ->
+                            _uiState.update {
+                                it.copy(progressText = "رندر الإطار $completed من $total...")
+                            }
+                        }
+                    ).get()
+                }
+
+                _uiState.update { it.copy(progressText = "حفظ GIF والتحقق من سقف 2.4 MB...") }
+                val savedUri = if (result.success) {
+                    try {
+                        withContext(Dispatchers.IO) {
+                            MediaStoreSaver.saveGif(getApplication(), result.bytes)
+                        }
+                    } catch (_: Exception) {
+                        null
+                    }
+                } else {
+                    null
+                }
+
+                val sizeBytes = result.bytes.size.toLong()
+                val sizeKb = sizeBytes / 1024.0
+                _uiState.update {
+                    it.copy(
+                        isRendering = false,
+                        progressText = "",
+                        lastSavedUri = savedUri,
+                        lastFileSizeBytes = sizeBytes,
+                        statusMessage = when {
+                            !result.success ->
+                                "لم يُحفظ GIF: الحجم ${String.format("%.1f", sizeKb)} KB تجاوز سقف 2.4 MB بعد ${result.attempts} محاولات. تم الحفاظ على الإطارات الستين."
+                            savedUri != null ->
+                                "تم الحفظ برندر 3D حقيقي (${String.format("%.1f", sizeKb)} KB | 60 إطاراً | 10 FPS | دقة 320×320)."
+                            else -> "اكتمل الترميز لكن تعذر حفظ الملف."
+                        }
                     )
                 }
             } catch (cancelled: CancellationException) {
-                _uiState.update { it.copy(isRendering = false, progressText = "", statusMessage = "تم إلغاء التصدير") }
+                _uiState.update {
+                    it.copy(isRendering = false, progressText = "", statusMessage = "تم إلغاء التصدير")
+                }
                 throw cancelled
             } catch (_: OutOfMemoryError) {
-                _uiState.update { it.copy(isRendering = false, progressText = "", statusMessage = "نفدت الذاكرة أثناء ضغط GIF") }
-                return@launch
+                _uiState.update {
+                    it.copy(isRendering = false, progressText = "", statusMessage = "نفدت الذاكرة أثناء رندر أو ترميز GIF.")
+                }
             } catch (error: Exception) {
                 _uiState.update {
                     it.copy(
                         isRendering = false,
                         progressText = "",
-                        statusMessage = "فشل ترميز GIF: ${error.localizedMessage ?: "خطأ غير معروف"}"
+                        statusMessage = "فشل التصدير: ${error.cause?.localizedMessage ?: error.localizedMessage ?: "خطأ غير معروف"}"
                     )
                 }
-                return@launch
             } finally {
-                BatchRenderManager.recycleFrames(renderedFrames)
-            }
-
-            val savedUri = if (result.withinBudget) {
-                try {
-                    withContext(Dispatchers.IO) {
-                        MediaStoreSaver.saveGif(getApplication(), result.bytes)
-                    }
-                } catch (_: Exception) {
-                    null
+                withContext(NonCancellable + Dispatchers.Default) {
+                    runCatching { coordinator?.close() }
+                    environmentMap?.let { if (!it.isRecycled) it.recycle() }
+                    styledCalligraphy?.let { if (!it.isRecycled) it.recycle() }
                 }
-            } else {
-                null
-            }
-
-            val sizeKb = result.sizeBytes / 1024.0
-            _uiState.update {
-                it.copy(
-                    isRendering = false,
-                    progressText = "",
-                    lastSavedUri = savedUri,
-                    lastFileSizeBytes = result.sizeBytes,
-                    statusMessage = when {
-                        !result.withinBudget ->
-                            "لم يُحفظ GIF: الحجم ${String.format("%.1f", sizeKb)} KB تجاوز سقف 2.4 MB بعد ${result.attempts} محاولات ضغط. تم الحفاظ على الإطارات الستين."
-                        savedUri != null ->
-                            "تم الحفظ (${String.format("%.1f", sizeKb)} KB | ${result.exportedFrameCount} إطار | ${result.usedPaletteColors} لون)"
-                        else -> "تعذر حفظ الملف"
-                    }
-                )
             }
         }
     }
