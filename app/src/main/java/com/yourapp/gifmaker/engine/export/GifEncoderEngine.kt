@@ -330,17 +330,20 @@ class GifEncoderEngine {
                 indexed[index] = paletteIndex.toByte()
 
                 if (useErrorDiffusion) {
+                    val redWork = requireNotNull(redBuffer)
+                    val greenWork = requireNotNull(greenBuffer)
+                    val blueWork = requireNotNull(blueBuffer)
                     val chosen = palette[paletteIndex]
                     val errorRed = red - Color.red(chosen)
                     val errorGreen = green - Color.green(chosen)
                     val errorBlue = blue - Color.blue(chosen)
-                    distributeError(redBuffer!!, greenBuffer!!, blueBuffer!!,
+                    distributeError(redWork, greenWork, blueWork,
                         x + 1, y, width, height, errorRed, errorGreen, errorBlue, 7, 16)
-                    distributeError(redBuffer, greenBuffer, blueBuffer,
+                    distributeError(redWork, greenWork, blueWork,
                         x - 1, y + 1, width, height, errorRed, errorGreen, errorBlue, 3, 16)
-                    distributeError(redBuffer, greenBuffer, blueBuffer,
+                    distributeError(redWork, greenWork, blueWork,
                         x, y + 1, width, height, errorRed, errorGreen, errorBlue, 5, 16)
-                    distributeError(redBuffer, greenBuffer, blueBuffer,
+                    distributeError(redWork, greenWork, blueWork,
                         x + 1, y + 1, width, height, errorRed, errorGreen, errorBlue, 1, 16)
                 }
             }
