@@ -49,8 +49,8 @@ class AndroidGifEncoderBackend(
 
         val bitmaps = ArrayList<Bitmap>(framesRgba.size)
         try {
+            val pixels = IntArray(width * height)
             framesRgba.forEach { rgba ->
-                val pixels = IntArray(width * height)
                 var offset = 0
                 for (i in pixels.indices) {
                     val red = rgba[offset++].toInt() and 0xFF
@@ -126,9 +126,13 @@ class SmartGifExporter(
         var lastBytes = ByteArray(0)
         var lastProfile = profiles.first()
         profiles.forEachIndexed { index, profile ->
-            val encoded = backend.encode(framesRgba, spec.sizePx, spec.sizePx, profile.copy(wingVerticalAxis = wingVerticalAxis, wingCoreHalfExtent = wingCoreHalfExtent))
+            val activeProfile = profile.copy(
+                wingVerticalAxis = wingVerticalAxis,
+                wingCoreHalfExtent = wingCoreHalfExtent
+            )
+            val encoded = backend.encode(framesRgba, spec.sizePx, spec.sizePx, activeProfile)
             lastBytes = encoded
-            lastProfile = profile
+            lastProfile = activeProfile
             val budget = verifyGifBudget(encoded, spec)
             if (budget is ExportBudgetResult.WithinBudget) {
                 return SmartGifExportResult(encoded, budget, profile, index + 1)
