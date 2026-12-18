@@ -4,8 +4,12 @@ import android.graphics.Bitmap
 import com.yourapp.gifmaker.model.RenderConfig
 
 /**
- * يضمن عدم تجاوز حجم ملف GIF النهائي 2.4 ميجابايت (2,516,582 بايت)
- * مع الإبقاء الصارم على لوحة 256 لوناً ومعدل إطارات 10 FPS.
+ * Enforces the closed GIF contract without silently changing animation timing.
+ *
+ * The exporter may reduce dithering to improve LZW compression, but it must
+ * never drop frames: 60 frames at 10 FPS is a fixed six-second animation.
+ * If the encoded result is still too large, the result reports the failure
+ * and the caller must not publish it as a successful export.
  */
 object GifSizeBudgetGuard {
 
@@ -31,6 +35,8 @@ object GifSizeBudgetGuard {
             var result = bytes.contentHashCode()
             result = 31 * result + sizeBytes.hashCode()
             result = 31 * result + withinBudget.hashCode()
+            result = 31 * result + usedDitherMode.hashCode()
+            result = 31 * result + exportedFrameCount
             return result
         }
     }
@@ -41,53 +47,41 @@ object GifSizeBudgetGuard {
         fps: Int = RenderConfig.FPS,
         preferredDither: GifEncoderEngine.DitherMode = GifEncoderEngine.DitherMode.ORDERED_LIGHT
     ): ExportResult {
-        require(frames.isNotEmpty()) { "Frames list cannot be empty" }
-        val encoder = GifEncoderEngine()
-
-        // المحاولة 1: الإعداد المفضل مع لوحة 256 لوناً و10 FPS
-        var dither = preferredDither
-        var candidateFrames = frames
-        var data = encoder.encodeToBytes(
-            frames = candidateFrames,
-            options = GifEncoderEngine.EncodeOptions(
-                width = RenderConfig.CANVAS_SIZE,
-                height = RenderConfig.CANVAS_SIZE,
-                fps = fps,
-                ditherMode = dither,
-                useGlobal256Palette = true
-            )
-        )
-
-        // المحاولة 2: تخفيف عشوائية البكسلات (Dither = NONE) لتقليل حجم LZW دون تغيير الـ 256 لوناً
-        if (data.size.toLong() > maxBytes && dither != GifEncoderEngine.DitherMode.NONE) {
-            dither = GifEncoderEngine.DitherMode.NONE
-            data = encoder.encodeToBytes(
-                frames = candidateFrames,
-                options = GifEncoderEngine.EncodeOptions(
-                    width = RenderConfig.CANVAS_SIZE,
-                    height = RenderConfig.CANVAS_SIZE,
-                    fps = fps,
-                    ditherMode = dither,
-                    useGlobal256Palette = true
-                )
-            )
+        require(frames.size == RenderConfig.FRAME_COUNT) {
+            "The closed GIF contract requires exactly ${RenderConfig.FRAME_COUNT} frames; got ${frames.size}."
+        }
+        require(fps == RenderConfig.FPS) {
+            "The closed GIF contract requires ${RenderConfig.FPS} FPS; got $fps."
+        }
+        require(maxBytes in 1..RenderConfig.MAX_FILE_SIZE_BYTES) {
+            "The maximum GIF size must be between 1 and ${RenderConfig.MAX_FILE_SIZE_BYTES} bytes."
+        }
+        require(frames.all { !it.isRecycled && it.width > 0 && it.height > 0 }) {
+            "All 60 source frames must be valid, non-recycled bitmaps."
         }
 
-        // المحاولة 3: إذا استمر الحجم فوق 2.4 MB، نقلّص عدد الإطارات تدريجياً بنسبة 15% في كل خطوة
-        // مع بقاء FPS = 10 وبقاء لوحة 256 لوناً كاملة
-        while (data.size.toLong() > maxBytes && candidateFrames.size > 10) {
-            val nextCount = ((candidateFrames.size * 0.85f).toInt()).coerceAtLeast(10)
-            candidateFrames = sampleEvenly(frames, nextCount)
-            data = encoder.encodeToBytes(
-                frames = candidateFrames,
+        val encoder = GifEncoderEngine()
+        var dither = preferredDither
+
+        fun encode(mode: GifEncoderEngine.DitherMode): ByteArray =
+            encoder.encodeToBytes(
+                frames = frames,
                 options = GifEncoderEngine.EncodeOptions(
                     width = RenderConfig.CANVAS_SIZE,
                     height = RenderConfig.CANVAS_SIZE,
-                    fps = fps,
-                    ditherMode = GifEncoderEngine.DitherMode.NONE,
+                    fps = RenderConfig.FPS,
+                    ditherMode = mode,
                     useGlobal256Palette = true
                 )
             )
+
+        var data = encode(dither)
+
+        // Retry with no dithering. This preserves all pixels' temporal samples,
+        // frame count, dimensions, frame delay and the mandatory 256-entry table.
+        if (data.size.toLong() > maxBytes && dither != GifEncoderEngine.DitherMode.NONE) {
+            dither = GifEncoderEngine.DitherMode.NONE
+            data = encode(dither)
         }
 
         return ExportResult(
@@ -95,15 +89,7 @@ object GifSizeBudgetGuard {
             sizeBytes = data.size.toLong(),
             withinBudget = data.size.toLong() <= maxBytes,
             usedDitherMode = dither,
-            exportedFrameCount = candidateFrames.size
+            exportedFrameCount = frames.size
         )
-    }
-
-    private fun sampleEvenly(source: List<Bitmap>, targetCount: Int): List<Bitmap> {
-        if (targetCount >= source.size) return source
-        return List(targetCount) { i ->
-            val idx = ((i.toLong() * source.size) / targetCount).toInt().coerceIn(0, source.lastIndex)
-            source[idx]
-        }
     }
 }
