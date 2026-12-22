@@ -15,6 +15,7 @@ data class EditorUiState(
     val videoStartTimeMs: Long = 0L,
     val mirrorMode: MirrorMode = MirrorMode.BLURRED_MIRROR,
     val frameStyle: FrameStyle = FrameStyle.SMOOTH_CHROME,
+    val selectedProceduralRecipeId: Int = 0,
     val chromeFinishMode: ChromeFinishMode = ChromeFinishMode.SHARP_POLISHED,
     val calligraphyEngraved: Boolean = false,
     val frameMotionPreset: FrameMotionPreset = FrameMotionPreset.ROTATE_LIGHT_CW,
