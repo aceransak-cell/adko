@@ -44,7 +44,7 @@ class GlesProceduralMetallicRingEngine(
         vertexBuffer = ids[0]
         indexBuffer = ids[1]
         check(vertexBuffer != 0 && indexBuffer != 0) { "Failed to allocate procedural ring buffers." }
-        uploadMesh(ProceduralFrameMeshBuilder.build(recipe, 8f / 320f, radialSegments, tubeSegments))
+        uploadMesh(ProceduralFrameMeshBuilder.build(recipe, 8f / 160f, radialSegments, tubeSegments))
         checkGl("create procedural ring")
     }
 
@@ -56,7 +56,7 @@ class GlesProceduralMetallicRingEngine(
     ) {
         checkReady()
         require(environmentTextureId >= 0 && innerMaskTextureId >= 0)
-        val thickness = thicknessRatio.coerceIn(3f / 320f, 12f / 320f)
+        val thickness = thicknessRatio.coerceIn(3f / 160f, 12f / 160f)
         if (kotlin.math.abs(thickness - lastThickness) > 0.00001f) {
             uploadMesh(ProceduralFrameMeshBuilder.build(recipe, thickness, radialSegments, tubeSegments))
             lastThickness = thickness
@@ -65,7 +65,7 @@ class GlesProceduralMetallicRingEngine(
         Matrix.setIdentityM(model, 0)
         Matrix.rotateM(model, 0, (timeSeconds * 1.8f + recipe.envRotationDeg) % 360f, 0f, 0f, 1f)
         Matrix.rotateM(model, 0, 7f, 1f, 0f, 0f)
-        Matrix.orthoM(projection, 0, -1.02f, 1.02f, -1.02f, 1.02f, .1f, 10f)
+        Matrix.orthoM(projection, 0, -1f, 1f, -1f, 1f, .1f, 10f)
         Matrix.setLookAtM(view, 0, 0f, 0f, 3.15f, 0f, 0f, 0f, 1f, 0f)
         Matrix.multiplyMM(vp, 0, projection, 0, view, 0)
         Matrix.multiplyMM(mvp, 0, vp, 0, model, 0)
