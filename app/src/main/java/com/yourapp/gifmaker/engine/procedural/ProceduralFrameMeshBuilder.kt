@@ -26,15 +26,17 @@ data class ProceduralMesh3D(
 
 /** Builds a closed, indexed toroidal bezel with profile and engraving modulation. */
 object ProceduralFrameMeshBuilder {
-    fun build(recipe: ProceduralFrameRecipe, radialSegments: Int = 160, tubeSegments: Int = 32): ProceduralMesh3D {
+    fun build(recipe: ProceduralFrameRecipe, ringThicknessRatio: Float = 8f / 320f, radialSegments: Int = 160, tubeSegments: Int = 32): ProceduralMesh3D {
         require(radialSegments in 32..512 && tubeSegments in 12..96)
         val stride = tubeSegments + 1
         val vertexCount = (radialSegments + 1) * stride
         val positions = FloatArray(vertexCount * 3)
         val normals = FloatArray(vertexCount * 3)
         val uvs = FloatArray(vertexCount * 2)
-        val centerRadius = (recipe.innerRadius + recipe.outerRadius) * .5f
-        val tubeRadius = (recipe.outerRadius - recipe.innerRadius) * .5f
+        val safeThickness = ringThicknessRatio.coerceIn(3f / 320f, 12f / 320f)
+        val meshInnerRadius = recipe.outerRadius - safeThickness
+        val centerRadius = (meshInnerRadius + recipe.outerRadius) * .5f
+        val tubeRadius = (recipe.outerRadius - meshInnerRadius) * .5f
 
         for (i in 0..radialSegments) {
             val u = i.toFloat() / radialSegments
