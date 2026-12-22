@@ -202,7 +202,8 @@ class QifExportCoordinator(
             ),
             metallic: Float = 0.92f,
             roughness: Float = 0.22f,
-            specularIntensity: Float = 0.9f
+            specularIntensity: Float = 0.9f,
+            proceduralRecipeId: Int = 0
         ): QifExportCoordinator {
             val egl = EglOffscreenThread(spec.sizePx, spec.sizePx)
             val pipeline = QifGlesPipelineFactory.create(
@@ -215,7 +216,8 @@ class QifExportCoordinator(
                 paletteArgb = paletteArgb,
                 metallic = metallic,
                 roughness = roughness,
-                specularIntensity = specularIntensity
+                specularIntensity = specularIntensity,
+                proceduralRecipeId = proceduralRecipeId
             )
             return QifExportCoordinator(egl, pipeline)
         }
