@@ -201,14 +201,17 @@ class GlesQifMirrorBlurPass : QifMirrorBlurPass {
         blurMinRadiusUv: Float,
         blurMaxRadiusUv: Float,
         width: Int,
-        height: Int
+        height: Int,
+        innerRadius: Float
     ) {
         require(sourceAspectRatio > 0f)
-        val coreHalf = if (mode == AspectFallbackMode.HORIZONTAL_DEFAULT) {
+        val recipeCore = (innerRadius * 0.62f).coerceIn(0.20f, 0.50f)
+        val aspectCore = if (mode == AspectFallbackMode.HORIZONTAL_DEFAULT) {
             (0.5f / sourceAspectRatio).coerceIn(0.15f, 0.5f)
         } else {
             (0.5f * minOf(sourceAspectRatio, 1f)).coerceIn(0.15f, 0.5f)
         }
+        val coreHalf = minOf(recipeCore, aspectCore)
         triangle.draw(targetFramebuffer, sourceTextureId, width, height) { program ->
             GLES30.glUniform1f(GLES30.glGetUniformLocation(program, "uCoreHalfExtent"), coreHalf)
             GLES30.glUniform1f(GLES30.glGetUniformLocation(program, "uSeamHalfWidth"), seamHalfWidthUv)
