@@ -44,7 +44,7 @@ class GlesProceduralMetallicRingEngine(
         vertexBuffer = ids[0]
         indexBuffer = ids[1]
         check(vertexBuffer != 0 && indexBuffer != 0) { "Failed to allocate procedural ring buffers." }
-        uploadMesh(ProceduralFrameMeshBuilder.build(recipe, 8f / 320f))
+        uploadMesh(ProceduralFrameMeshBuilder.build(recipe, 8f / 320f, radialSegments, tubeSegments))
         checkGl("create procedural ring")
     }
 
