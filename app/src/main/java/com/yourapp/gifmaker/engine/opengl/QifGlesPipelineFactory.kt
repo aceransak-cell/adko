@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.opengl.GLES30
 import android.opengl.GLUtils
 import com.yourapp.gifmaker.engine.procedural.GlesProceduralMetallicRingEngine
+import com.yourapp.gifmaker.engine.procedural.ProceduralFrameCatalog
 
 /**
  * Wires the concrete GLES mirror, 3D metal and calligraphy implementations
@@ -30,6 +31,7 @@ object QifGlesPipelineFactory {
         proceduralRecipeId: Int = 0
     ): QifRenderPipeline = QifRenderPipeline(
         spec = spec,
+        mirrorInnerRadius = ProceduralFrameCatalog().recipeAt(proceduralRecipeId).innerRadius,
         mirrorPass = GlesQifMirrorBlurPass(),
         copyPass = GlesQifTextureCopyPass(),
         frameEngine3D = GlesProceduralMetallicRingEngine(
