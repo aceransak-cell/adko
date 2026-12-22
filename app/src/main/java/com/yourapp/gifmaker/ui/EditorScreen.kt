@@ -198,6 +198,27 @@ fun EditorScreen(
 
         Spacer(modifier = Modifier.height(8.dp))
 
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedButton(
+                onClick = { viewModel.setProceduralRecipeId(state.selectedProceduralRecipeId - 1) },
+                enabled = !state.isRendering && state.selectedProceduralRecipeId > 0,
+                modifier = Modifier.weight(1f)
+            ) { Text("السابق") }
+            Text(
+                text = "الوصفة ${state.selectedProceduralRecipeId + 1} / 100",
+                style = MaterialTheme.typography.bodySmall
+            )
+            OutlinedButton(
+                onClick = { viewModel.setProceduralRecipeId(state.selectedProceduralRecipeId + 1) },
+                enabled = !state.isRendering && state.selectedProceduralRecipeId < 99,
+                modifier = Modifier.weight(1f)
+            ) { Text("التالي") }
+        }
+
         Button(
             onClick = {
                 viewModel.stopPreviewPlayback()
