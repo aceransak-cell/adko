@@ -16,7 +16,8 @@ interface QifMirrorBlurPass {
         blurMinRadiusUv: Float,
         blurMaxRadiusUv: Float,
         width: Int,
-        height: Int
+        height: Int,
+        innerRadius: Float
     )
 }
 
@@ -42,7 +43,8 @@ class QifRenderPipeline(
     private val copyPass: QifTextureCopyPass,
     private val frameEngine3D: FrameEngine3D,
     private val calligraphyEngine: CalligraphyEngine,
-    pboSlotCount: Int = 3
+    pboSlotCount: Int = 3,
+    private val mirrorInnerRadius: Float = 0.80f
 ) {
     private val readback = GlOffscreenReadbackPipeline(spec, pboSlotCount)
     private var prepared = false
@@ -127,7 +129,8 @@ class QifRenderPipeline(
                     blurMinRadiusUv = spec.wingBlurMinUv,
                     blurMaxRadiusUv = spec.wingBlurMaxUv,
                     width = spec.sizePx,
-                    height = spec.sizePx
+                    height = spec.sizePx,
+                    innerRadius = mirrorInnerRadius
                 )
                 readback.endPass()
 
