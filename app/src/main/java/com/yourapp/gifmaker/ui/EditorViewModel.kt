@@ -344,6 +344,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         refreshSinglePreview(_uiState.value.previewFrameIndex)
     }
 
+    fun setProceduralRecipeId(recipeId: Int) {
+        _uiState.update { it.copy(selectedProceduralRecipeId = recipeId.coerceIn(0, 99)) }
+    }
+
     fun setFrameStyle(style: FrameStyle) {
         _uiState.update { it.copy(frameStyle = style) }
         refreshSinglePreview()
@@ -617,7 +621,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     paletteArgb = palette,
                     metallic = state.metallic,
                     roughness = state.roughness,
-                    specularIntensity = state.specularIntensity
+                    specularIntensity = state.specularIntensity,
+                    proceduralRecipeId = state.selectedProceduralRecipeId
                 )
 
                 val result = withContext(Dispatchers.Default) {
@@ -718,6 +723,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             current.copy(
                 mirrorMode = defaults.mirrorMode,
                 frameStyle = defaults.frameStyle,
+                selectedProceduralRecipeId = defaults.selectedProceduralRecipeId,
                 chromeFinishMode = defaults.chromeFinishMode,
                 calligraphyEngraved = defaults.calligraphyEngraved,
                 frameMotionPreset = defaults.frameMotionPreset,
