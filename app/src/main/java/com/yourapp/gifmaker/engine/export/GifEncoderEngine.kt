@@ -17,9 +17,9 @@ import kotlin.math.min
 class GifEncoderEngine {
 
     private companion object {
-        // 5-bit RGB lookup: fixed 32K-entry table (~128 KiB), no per-color
-        // HashMap nodes and no unbounded growth on noisy photographic frames.
-        const val PALETTE_LOOKUP_SIZE = 1 shl 15
+        // 6-bit RGB lookup: fixed 256K-entry table (~1 MiB). This bounds
+        // noisy-frame memory while keeping each lookup bin within 4 levels/channel.
+        const val PALETTE_LOOKUP_SIZE = 1 shl 18
     }
 
     enum class DitherMode {
@@ -382,8 +382,8 @@ class GifEncoderEngine {
     ): ByteArray {
         val pixelCount = width * height
         val indexed = ByteArray(pixelCount)
-        // Palette construction uses 5-bit RGB histogram bins. Reuse the same
-        // bounded 5-bit key here to keep lookup memory fixed at about 128 KiB.
+        // A fixed 6-bit RGB lookup table avoids unbounded per-color maps while
+        // retaining finer tonal distinctions than the palette histogram bins.
         val cache = IntArray(PALETTE_LOOKUP_SIZE) { -1 }
         val useErrorDiffusion = ditherMode == DitherMode.FLOYD_STEINBERG
         val redBuffer = if (useErrorDiffusion) IntArray(pixelCount) else null
@@ -426,7 +426,7 @@ class GifEncoderEngine {
                     blue = (blue + threshold).coerceIn(0, 255)
                 }
 
-                val key = ((red ushr 3) shl 10) or ((green ushr 3) shl 5) or (blue ushr 3)
+                val key = ((red ushr 2) shl 12) or ((green ushr 2) shl 6) or (blue ushr 2)
                 val cachedIndex = cache[key]
                 val paletteIndex = if (!useErrorDiffusion && cachedIndex >= 0) {
                     cachedIndex
@@ -573,7 +573,7 @@ class GifEncoderEngine {
                     b = (b + threshold).coerceIn(0, 255)
                 }
 
-                val key = ((r ushr 3) shl 10) or ((g ushr 3) shl 5) or (b ushr 3)
+                val key = ((r ushr 2) shl 12) or ((g ushr 2) shl 6) or (b ushr 2)
                 val cachedIndex = cache[key]
                 val palIdx = if (ditherMode != DitherMode.FLOYD_STEINBERG && cachedIndex >= 0) {
                     cachedIndex
