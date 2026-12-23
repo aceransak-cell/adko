@@ -23,6 +23,7 @@ import com.yourapp.gifmaker.model.FrameStyle
 import com.yourapp.gifmaker.model.MirrorMode
 import com.yourapp.gifmaker.model.RenderConfig
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
@@ -47,7 +48,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private var exportJob: Job? = null
     private var previewPlaybackJob: Job? = null
     private var previewRenderJob: Job? = null
-    private var previewRequestGeneration: Long = 0L
+    @Volatile private var previewRequestGeneration: Long = 0L
 
     // At 210x210 ARGB_8888, 60 cached frames require about 10 MiB.
     // The cache owns these bitmaps; FrameLayerComposer only borrows them.
@@ -470,7 +471,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val generation = ++previewRequestGeneration
         previewRenderJob?.cancel()
 
-        return viewModelScope.launch(Dispatchers.Default) {
+        val job = viewModelScope.launch(Dispatchers.Default, start = CoroutineStart.LAZY) {
             var rendered: Bitmap? = null
             try {
                 val palette = SmartGradientPalette.generate(
@@ -549,7 +550,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     previewRenderJob = null
                 }
             }
-        }.also { previewRenderJob = it }
+        }
+        // Publish the job reference before it can complete, avoiding a fast
+        // worker racing the assignment and leaving a stale completed job stored.
+        previewRenderJob = job
+        job.start()
+        return job
     }
 
     fun togglePreviewPlayback() {
