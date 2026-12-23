@@ -191,7 +191,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             var pendingExtractedFrames: List<Bitmap>? = null
             try {
                 val extracted = withContext(Dispatchers.IO) {
-                    if (isVideo) {
+                    val frames = if (isVideo) {
                         VideoFrameExtractor.extractVideoFrames(
                             context = getApplication<Application>(),
                             videoUri = uri,
@@ -220,6 +220,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                             if (!bitmap.isRecycled) bitmap.recycle()
                         }
                     }
+                    // Capture ownership inside the IO block so cancellation
+                    // during the dispatcher hand-off cannot orphan decoded frames.
+                    pendingExtractedFrames = frames
+                    frames
                 }
 
                 pendingExtractedFrames = extracted
@@ -280,11 +284,15 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             var loaded: Bitmap? = null
             try {
                 loaded = withContext(Dispatchers.IO) {
-                    CalligraphyImporter.loadFromUri(
+                    val decoded = CalligraphyImporter.loadFromUri(
                         context = getApplication<Application>(),
                         uri = uri,
                         maxDim = 210
                     )
+                    // Keep a cleanup handle even if cancellation wins the
+                    // dispatcher hand-off immediately after decoding returns.
+                    loaded = decoded
+                    decoded
                 } ?: throw IllegalArgumentException("تعذر فك ترميز صورة المخطوطة أو أن الملف غير مدعوم.")
 
                 if (loaded.isRecycled) {
