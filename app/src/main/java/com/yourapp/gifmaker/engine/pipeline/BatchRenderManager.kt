@@ -22,17 +22,23 @@ object BatchRenderManager {
 
         val targetCount = totalFrames.coerceAtLeast(1)
         val rendered = ArrayList<Bitmap>(targetCount)
-
-        for (i in 0 until targetCount) {
-            ensureActive()
-            val src = sourceFrames[i % sourceFrames.size]
-            val req = buildRequest(i, src)
-            val composed = FrameLayerComposer.composeFrame(req)
-            rendered.add(composed)
-            onFrameRendered?.invoke(i + 1, targetCount, composed)
+        var completed = false
+        try {
+            for (i in 0 until targetCount) {
+                ensureActive()
+                val src = sourceFrames[i % sourceFrames.size]
+                val req = buildRequest(i, src)
+                val composed = FrameLayerComposer.composeFrame(req)
+                rendered.add(composed)
+                onFrameRendered?.invoke(i + 1, targetCount, composed)
+            }
+            completed = true
+            rendered
+        } finally {
+            // Cancellation or callback/render failure must not strand frames
+            // that were successfully composed earlier in this batch.
+            if (!completed) recycleFrames(rendered)
         }
-
-        rendered
     }
 
     fun recycleFrames(frames: List<Bitmap>) {
