@@ -17,7 +17,9 @@ import kotlin.math.min
 class GifEncoderEngine {
 
     private companion object {
-        const val MAX_RGBA_COLOR_CACHE_ENTRIES = 8_192
+        // 5-bit RGB lookup: fixed 32K-entry table (~128 KiB), no per-color
+        // HashMap nodes and no unbounded growth on noisy photographic frames.
+        const val PALETTE_LOOKUP_SIZE = 1 shl 15
     }
 
     enum class DitherMode {
@@ -380,10 +382,9 @@ class GifEncoderEngine {
     ): ByteArray {
         val pixelCount = width * height
         val indexed = ByteArray(pixelCount)
-        // Noisy photographic frames can contain nearly one RGB value per pixel.
-        // Cap the exact-color memoization table so a single frame cannot grow an
-        // unbounded HashMap; misses use the same nearest-palette calculation.
-        val cache = HashMap<Int, Int>(MAX_RGBA_COLOR_CACHE_ENTRIES)
+        // Palette construction uses 5-bit RGB histogram bins. Reuse the same
+        // bounded 5-bit key here to keep lookup memory fixed at about 128 KiB.
+        val cache = IntArray(PALETTE_LOOKUP_SIZE) { -1 }
         val useErrorDiffusion = ditherMode == DitherMode.FLOYD_STEINBERG
         val redBuffer = if (useErrorDiffusion) IntArray(pixelCount) else null
         val greenBuffer = if (useErrorDiffusion) IntArray(pixelCount) else null
@@ -425,10 +426,10 @@ class GifEncoderEngine {
                     blue = (blue + threshold).coerceIn(0, 255)
                 }
 
-                val key = (red shl 16) or (green shl 8) or blue
+                val key = ((red ushr 3) shl 10) or ((green ushr 3) shl 5) or (blue ushr 3)
                 val cachedIndex = cache[key]
-                val paletteIndex = cachedIndex ?: findNearestPaletteIndex(red, green, blue, palette).also {
-                    if (cache.size < MAX_RGBA_COLOR_CACHE_ENTRIES) cache[key] = it
+                val paletteIndex = if (cachedIndex >= 0) cachedIndex else {
+                    findNearestPaletteIndex(red, green, blue, palette).also { cache[key] = it }
                 }
                 indexed[index] = paletteIndex.toByte()
 
@@ -526,7 +527,7 @@ class GifEncoderEngine {
         val w = bitmap.width
         val h = bitmap.height
         val out = ByteArray(w * h)
-        val cache = HashMap<Int, Int>(2048)
+        val cache = IntArray(PALETTE_LOOKUP_SIZE) { -1 }
 
         val rBuf = IntArray(w * h)
         val gBuf = IntArray(w * h)
@@ -568,16 +569,14 @@ class GifEncoderEngine {
                     b = (b + threshold).coerceIn(0, 255)
                 }
 
-                val key = (r shl 16) or (g shl 8) or b
-                val palIdx = if (ditherMode != DitherMode.FLOYD_STEINBERG) {
-                    // Ordered dithering adjusts RGB before key creation, so the cache key
-                    // remains exact for the adjusted sample and is safe to reuse. Keep the
-                    // same hard cap as the direct-RGBA path for photographic inputs.
-                    cache[key] ?: findNearestPaletteIndex(r, g, b, palette).also {
-                        if (cache.size < MAX_RGBA_COLOR_CACHE_ENTRIES) cache[key] = it
-                    }
+                val key = ((r ushr 3) shl 10) or ((g ushr 3) shl 5) or (b ushr 3)
+                val cachedIndex = cache[key]
+                val palIdx = if (ditherMode != DitherMode.FLOYD_STEINBERG && cachedIndex >= 0) {
+                    cachedIndex
                 } else {
-                    findNearestPaletteIndex(r, g, b, palette)
+                    findNearestPaletteIndex(r, g, b, palette).also {
+                        if (ditherMode != DitherMode.FLOYD_STEINBERG) cache[key] = it
+                    }
                 }
 
                 out[idx] = palIdx.toByte()
