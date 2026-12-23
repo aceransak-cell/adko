@@ -246,7 +246,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     it.copy(
                         isRendering = false,
                         progressText = "",
-                        statusMessage = "تم تحميل ${extracted.size} إطاراً بنجاح"
+                        statusMessage = "تم تحميل ${pendingVideoSource?.frameCount ?: extracted.size} إطاراً بنجاح"
                     )
                 }
                 refreshSinglePreview(frameIndex = 0)
