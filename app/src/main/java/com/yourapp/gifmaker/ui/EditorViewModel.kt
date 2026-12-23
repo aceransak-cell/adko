@@ -40,6 +40,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import java.util.LinkedHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 class EditorViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -521,35 +522,35 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     val cachedCalligraphy = getOrBuildStylizedCalligraphy(state, safeIndex, palette)
 
                     try {
-                    FrameLayerComposer.composeFrame(
-                        FrameLayerComposer.ComposeRequest(
-                            frameIndex = safeIndex,
-                            totalFrames = state.frameCount,
-                            baseMediaFrame = sourceBitmap,
-                            mirrorMode = state.mirrorMode,
-                            frameStyle = state.frameStyle,
-                            frameMotionPreset = state.frameMotionPreset,
-                            baseBezelThicknessPx = state.bezelThicknessPx,
-                            baseBezelAngleDeg = state.bezelBaseAngleDeg,
-                            calligraphyBitmap = state.calligraphyBitmap,
-                            preStyledCalligraphyBitmap = cachedCalligraphy,
-                            recyclePreStyledCalligraphyBitmap = cachedCalligraphy != null,
-                            calligraphyMotionPreset = state.calligraphyMotionPreset,
-                            calligraphyOffsetX = state.calligraphyOffsetX,
-                            calligraphyOffsetY = state.calligraphyOffsetY,
-                            calligraphyRotationDeg = state.calligraphyRotationDeg,
-                            calligraphyScale = state.calligraphyScale,
-                            applySmartGradientToCalligraphy = state.applySmartGradientToCalligraphy,
-                            applyChromeSheenToCalligraphy = state.applyChromeSheenToCalligraphy,
-                            applyLiquidToCalligraphy = state.applyLiquidToCalligraphy,
-                            calligraphyEngraved = state.calligraphyEngraved,
-                            chromeFinishMode = state.chromeFinishMode,
-                            enableLiquidMetalBand = state.enableLiquidMetalBand,
-                            palette = palette,
-                            metallic = state.metallic,
-                            roughness = state.roughness,
-                            specularIntensity = state.specularIntensity
-                        )
+                        FrameLayerComposer.composeFrame(
+                            FrameLayerComposer.ComposeRequest(
+                                frameIndex = safeIndex,
+                                totalFrames = state.frameCount,
+                                baseMediaFrame = sourceBitmap,
+                                mirrorMode = state.mirrorMode,
+                                frameStyle = state.frameStyle,
+                                frameMotionPreset = state.frameMotionPreset,
+                                baseBezelThicknessPx = state.bezelThicknessPx,
+                                baseBezelAngleDeg = state.bezelBaseAngleDeg,
+                                calligraphyBitmap = state.calligraphyBitmap,
+                                preStyledCalligraphyBitmap = cachedCalligraphy,
+                                recyclePreStyledCalligraphyBitmap = cachedCalligraphy != null,
+                                calligraphyMotionPreset = state.calligraphyMotionPreset,
+                                calligraphyOffsetX = state.calligraphyOffsetX,
+                                calligraphyOffsetY = state.calligraphyOffsetY,
+                                calligraphyRotationDeg = state.calligraphyRotationDeg,
+                                calligraphyScale = state.calligraphyScale,
+                                applySmartGradientToCalligraphy = state.applySmartGradientToCalligraphy,
+                                applyChromeSheenToCalligraphy = state.applyChromeSheenToCalligraphy,
+                                applyLiquidToCalligraphy = state.applyLiquidToCalligraphy,
+                                calligraphyEngraved = state.calligraphyEngraved,
+                                chromeFinishMode = state.chromeFinishMode,
+                                enableLiquidMetalBand = state.enableLiquidMetalBand,
+                                palette = palette,
+                                metallic = state.metallic,
+                                roughness = state.roughness,
+                                specularIntensity = state.specularIntensity
+                            )
                     )
                     } finally {
                         cachedCalligraphy?.let { bitmap ->
@@ -861,25 +862,32 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     override fun onCleared() {
         stopPreviewPlayback()
         val pendingPreview = previewRenderJob
+        val pendingExport = exportJob
         pendingPreview?.cancel()
+        pendingExport?.cancel()
         clearStylizedCalligraphyCache()
         super.onCleared()
 
-        // A synchronous Canvas composition cannot be interrupted mid-draw.
-        // Defer source recycling until that worker has exited to avoid recycling
-        // a source bitmap while the renderer is still reading it.
+        // A synchronous Canvas composition or EGL frame upload may still be
+        // reading a source. Release source assets only after both jobs exit.
         val framesToRelease = sourceFrames
         val videoSourceToRelease = videoFrameSource
         sourceFrames = emptyList()
         videoFrameSource = null
-        if (pendingPreview != null && pendingPreview.isActive) {
-            pendingPreview.invokeOnCompletion {
-                BatchRenderManager.recycleFrames(framesToRelease)
-                videoSourceToRelease?.close()
-            }
-        } else {
+        val activeUsers = listOfNotNull(pendingPreview, pendingExport).filter { it.isActive }
+        if (activeUsers.isEmpty()) {
             BatchRenderManager.recycleFrames(framesToRelease)
             videoSourceToRelease?.close()
+        } else {
+            val remaining = AtomicInteger(activeUsers.size)
+            activeUsers.forEach { job ->
+                job.invokeOnCompletion {
+                    if (remaining.decrementAndGet() == 0) {
+                        BatchRenderManager.recycleFrames(framesToRelease)
+                        videoSourceToRelease?.close()
+                    }
+                }
+            }
         }
         _uiState.value.previewBitmap?.let { if (!it.isRecycled) it.recycle() }
     }
