@@ -137,79 +137,86 @@ object FrameLayerComposer {
                 applyInnerEngrave = request.calligraphyEngraved
             )
             val ownsStyledCalligraphy = suppliedStyled == null || request.recyclePreStyledCalligraphyBitmap
-
-            val transformState = CalligraphyMotionEngine.evaluate(
-                frameIndex = idx,
-                totalFrames = safeTotal,
-                preset = request.calligraphyMotionPreset,
-                baseOffsetX = request.calligraphyOffsetX,
-                baseOffsetY = request.calligraphyOffsetY,
-                baseRotationDeg = request.calligraphyRotationDeg,
-                baseScale = request.calligraphyScale
-            )
-
-            canvas.save()
-            canvas.clipPath(
-                CircularMaskEngine.createCirclePath(
-                    centerX = RenderConfig.CENTER_X,
-                    centerY = RenderConfig.CENTER_Y,
-                    radius = innerClipRadius
+            var shadowAlpha: Bitmap? = null
+            var rimAlpha: Bitmap? = null
+            var canvasSaved = false
+            try {
+                val transformState = CalligraphyMotionEngine.evaluate(
+                    frameIndex = idx,
+                    totalFrames = safeTotal,
+                    preset = request.calligraphyMotionPreset,
+                    baseOffsetX = request.calligraphyOffsetX,
+                    baseOffsetY = request.calligraphyOffsetY,
+                    baseRotationDeg = request.calligraphyRotationDeg,
+                    baseScale = request.calligraphyScale
                 )
-            )
 
-            val drawCenterX = RenderConfig.CENTER_X + transformState.offsetX
-            val drawCenterY = RenderConfig.CENTER_Y + transformState.offsetY
-            val matrix = Matrix().apply {
-                postTranslate(-styledCalligraphy.width * 0.5f, -styledCalligraphy.height * 0.5f)
-                postScale(transformState.scale, transformState.scale)
-                postRotate(transformState.rotationDeg)
-                postTranslate(drawCenterX, drawCenterY)
-            }
-            // Build a genuinely blurred alpha silhouette, then tint and offset it.
-            val shadowOffset = IntArray(2)
-            val shadowMaskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                maskFilter = BlurMaskFilter(3.4f, BlurMaskFilter.Blur.NORMAL)
-            }
-            val shadowAlpha = styledCalligraphy.extractAlpha(shadowMaskPaint, shadowOffset)
-            val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                colorFilter = android.graphics.PorterDuffColorFilter(
-                    Color.argb(142, 0, 0, 0),
-                    android.graphics.PorterDuff.Mode.SRC_IN
+                canvas.save()
+                canvasSaved = true
+                canvas.clipPath(
+                    CircularMaskEngine.createCirclePath(
+                        centerX = RenderConfig.CENTER_X,
+                        centerY = RenderConfig.CENTER_Y,
+                        radius = innerClipRadius
+                    )
                 )
-            }
-            val shadowMatrix = Matrix(matrix).apply {
-                postTranslate(shadowOffset[0] + 2.4f, shadowOffset[1] + 3.0f)
-            }
-            canvas.drawBitmap(shadowAlpha, shadowMatrix, shadowPaint)
-            if (!shadowAlpha.isRecycled) shadowAlpha.recycle()
 
-            val rimOffset = IntArray(2)
-            val rimAlpha = styledCalligraphy.extractAlpha(
-                Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    maskFilter = BlurMaskFilter(1.15f, BlurMaskFilter.Blur.OUTER)
-                },
-                rimOffset
-            )
-            val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                colorFilter = android.graphics.PorterDuffColorFilter(
-                    Color.argb(76, 224, 238, 255),
-                    android.graphics.PorterDuff.Mode.SRC_IN
+                val drawCenterX = RenderConfig.CENTER_X + transformState.offsetX
+                val drawCenterY = RenderConfig.CENTER_Y + transformState.offsetY
+                val matrix = Matrix().apply {
+                    postTranslate(-styledCalligraphy.width * 0.5f, -styledCalligraphy.height * 0.5f)
+                    postScale(transformState.scale, transformState.scale)
+                    postRotate(transformState.rotationDeg)
+                    postTranslate(drawCenterX, drawCenterY)
+                }
+
+                val shadowOffset = IntArray(2)
+                shadowAlpha = styledCalligraphy.extractAlpha(
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        maskFilter = BlurMaskFilter(3.4f, BlurMaskFilter.Blur.NORMAL)
+                    },
+                    shadowOffset
                 )
-            }
-            val rimMatrix = Matrix(matrix).apply {
-                postTranslate(rimOffset[0] - 0.7f, rimOffset[1] - 0.7f)
-            }
-            canvas.drawBitmap(rimAlpha, rimMatrix, rimPaint)
-            if (!rimAlpha.isRecycled) rimAlpha.recycle()
-            canvas.drawBitmap(
-                styledCalligraphy,
-                matrix,
-                Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-            )
-            canvas.restore()
+                val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                    colorFilter = android.graphics.PorterDuffColorFilter(
+                        Color.argb(142, 0, 0, 0),
+                        android.graphics.PorterDuff.Mode.SRC_IN
+                    )
+                }
+                val shadowMatrix = Matrix(matrix).apply {
+                    postTranslate(shadowOffset[0] + 2.4f, shadowOffset[1] + 3.0f)
+                }
+                canvas.drawBitmap(shadowAlpha!!, shadowMatrix, shadowPaint)
 
-            if (ownsStyledCalligraphy && !styledCalligraphy.isRecycled) {
-                styledCalligraphy.recycle()
+                val rimOffset = IntArray(2)
+                rimAlpha = styledCalligraphy.extractAlpha(
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        maskFilter = BlurMaskFilter(1.15f, BlurMaskFilter.Blur.OUTER)
+                    },
+                    rimOffset
+                )
+                val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                    colorFilter = android.graphics.PorterDuffColorFilter(
+                        Color.argb(76, 224, 238, 255),
+                        android.graphics.PorterDuff.Mode.SRC_IN
+                    )
+                }
+                val rimMatrix = Matrix(matrix).apply {
+                    postTranslate(rimOffset[0] - 0.7f, rimOffset[1] - 0.7f)
+                }
+                canvas.drawBitmap(rimAlpha!!, rimMatrix, rimPaint)
+                canvas.drawBitmap(
+                    styledCalligraphy,
+                    matrix,
+                    Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+                )
+            } finally {
+                if (canvasSaved) canvas.restore()
+                shadowAlpha?.let { if (!it.isRecycled) it.recycle() }
+                rimAlpha?.let { if (!it.isRecycled) it.recycle() }
+                if (ownsStyledCalligraphy && !styledCalligraphy.isRecycled) {
+                    styledCalligraphy.recycle()
+                }
             }
         }
 
