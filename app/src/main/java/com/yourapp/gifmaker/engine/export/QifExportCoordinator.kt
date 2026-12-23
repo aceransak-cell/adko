@@ -182,10 +182,10 @@ class QifExportCoordinator(
         require(sourceWidth > 0 && sourceHeight > 0)
 
         val first = sourceFrameProvider(0)
-        require(!first.isRecycled && first.width == sourceWidth && first.height == sourceHeight) {
-            "The first source Bitmap has invalid dimensions."
-        }
         val upload = try {
+            require(!first.isRecycled && first.width == sourceWidth && first.height == sourceHeight) {
+                "The first source Bitmap has invalid dimensions."
+            }
             uploadBitmap(first)
         } catch (error: Throwable) {
             if (!first.isRecycled) first.recycle()
