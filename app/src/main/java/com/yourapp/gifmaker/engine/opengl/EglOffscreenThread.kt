@@ -55,7 +55,14 @@ class EglOffscreenThread(
             throw IllegalStateException("Unable to post EGL initialization.")
         }
 
-        if (!latch.await(15, TimeUnit.SECONDS)) {
+        val initialized = try {
+            latch.await(15, TimeUnit.SECONDS)
+        } catch (interrupted: InterruptedException) {
+            close()
+            Thread.currentThread().interrupt()
+            throw IllegalStateException("Interrupted while creating the EGL context.", interrupted)
+        }
+        if (!initialized) {
             // Do not leave a HandlerThread alive when initialization stalls.
             // close() queues cleanup behind any initialization already in flight.
             close()
@@ -149,6 +156,7 @@ class EglOffscreenThread(
             context = EGL14.EGL_NO_CONTEXT
             display = EGL14.EGL_NO_DISPLAY
         }
+        var interrupted = false
         if (Thread.currentThread() === thread) {
             cleanup()
         } else {
@@ -156,17 +164,25 @@ class EglOffscreenThread(
             if (handler.post {
                 try { cleanup() } finally { latch.countDown() }
             }) {
-                latch.await(10, TimeUnit.SECONDS)
+                try {
+                    latch.await(10, TimeUnit.SECONDS)
+                } catch (_: InterruptedException) {
+                    interrupted = true
+                }
             }
         }
+
+        // Always stop the executor, even if the caller is interrupted while
+        // waiting for EGL teardown. Otherwise a failed close can leak a thread.
         thread.quitSafely()
         if (Thread.currentThread() !== thread) {
             try {
                 thread.join(10_000)
-            } catch (interrupted: InterruptedException) {
-                Thread.currentThread().interrupt()
+            } catch (_: InterruptedException) {
+                interrupted = true
             }
         }
+        if (interrupted) Thread.currentThread().interrupt()
     }
 
     private fun eglError(operation: String): String =
