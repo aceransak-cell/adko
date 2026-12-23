@@ -1,7 +1,6 @@
 package com.yourapp.gifmaker.engine.opengl
 
 import android.opengl.GLES30
-import java.nio.ByteBuffer
 
 /**
  * Owns the ping-pong FBO pair and the asynchronous PBO queue under one
@@ -70,7 +69,7 @@ class GlOffscreenReadbackPipeline(
     }
 
     /** Non-blocking; call on later render-loop iterations until all frames drain. */
-    fun pollCompletedFrame(): Pair<Int, ByteBuffer>? {
+    fun pollCompletedFrame(): Pair<Int, ByteArray>? {
         checkReady()
         return readback.pollReady()
     }
