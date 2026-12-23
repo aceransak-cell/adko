@@ -37,6 +37,10 @@ class FileBackedVideoFrameSource private constructor(
             output.fd.sync()
         }
         files[index] = target
+        val uniqueBytes = files.filterNotNull().distinct().sumOf { it.length() }
+        check(uniqueBytes <= MAX_TOTAL_SOURCE_BYTES) {
+            "The cached source sequence exceeds the 96 MiB safety limit."
+        }
     }
 
     @Synchronized
@@ -102,10 +106,20 @@ class FileBackedVideoFrameSource private constructor(
     }
 
     companion object {
+        private const val MAX_TOTAL_SOURCE_BYTES = 96L * 1024L * 1024L
+        private const val MIN_FREE_CACHE_BYTES = 28L * 1024L * 1024L
+
         fun create(cacheDirectory: File, frameCount: Int, cacheLimit: Int = 3): FileBackedVideoFrameSource {
             require(frameCount in 1..60) { "Frame count must be between 1 and 60." }
             check(cacheDirectory.exists() || cacheDirectory.mkdirs()) {
                 "Unable to create the source cache directory."
+            }
+            val staleBefore = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
+            cacheDirectory.listFiles()?.filter {
+                it.isDirectory && it.name.startsWith("adko-source-") && it.lastModified() < staleBefore
+            }?.forEach { it.deleteRecursively() }
+            check(cacheDirectory.usableSpace >= MIN_FREE_CACHE_BYTES) {
+                "Not enough free cache space to safely extract the video frames."
             }
             val directory = File.createTempFile("adko-source-", "", cacheDirectory)
             check(directory.delete() && directory.mkdir()) {
