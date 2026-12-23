@@ -230,7 +230,24 @@ class GifEncoderEngine {
         height: Int,
         targetCount: Int,
         options: EncodeOptions
+    ): IntArray = buildPaletteFromRgbaFrameProvider(
+        frameCount = frames.size,
+        frameProvider = { index -> frames[index] },
+        width = width,
+        height = height,
+        targetCount = targetCount,
+        options = options
+    )
+
+    private fun buildPaletteFromRgbaFrameProvider(
+        frameCount: Int,
+        frameProvider: (Int) -> ByteArray,
+        width: Int,
+        height: Int,
+        targetCount: Int,
+        options: EncodeOptions
     ): IntArray {
+        require(frameCount > 0)
         val selected = LinkedHashSet<Int>(targetCount)
         val neutralCount = (targetCount / 5).coerceIn(8, 48)
         for (i in 0 until neutralCount) {
@@ -239,7 +256,11 @@ class GifEncoderEngine {
         }
 
         val histogram = HashMap<Int, Int>(8192)
-        for (frame in frames) {
+        for (frameIndex in 0 until frameCount) {
+            val frame = frameProvider(frameIndex)
+            require(frame.size == width * height * 4) {
+                "RGBA frame $frameIndex has an invalid byte count."
+            }
             for (y in 0 until height step 2) {
                 val row = y * width * 4
                 for (x in 0 until width step 2) {
@@ -269,6 +290,79 @@ class GifEncoderEngine {
             selected.add(Color.rgb(value, value, value))
         }
         return selected.take(targetCount).toIntArray()
+    }
+
+    /**
+     * Encodes a frame sequence from a random-access provider. Only one RGBA
+     * frame is resident while the global palette is sampled and while each
+     * frame is quantized; the caller owns the backing store and returned bytes.
+     */
+    fun encodeRgbaFrameSequenceToBytes(
+        frameCount: Int,
+        frameProvider: (Int) -> ByteArray,
+        options: EncodeOptions = EncodeOptions()
+    ): ByteArray {
+        val width = options.width
+        val height = options.height
+        require(width == RenderConfig.CANVAS_SIZE && height == RenderConfig.CANVAS_SIZE)
+        require(options.fps == RenderConfig.FPS)
+        require(frameCount == RenderConfig.FRAME_COUNT) {
+            "The QIF encoder requires exactly 60 frames; got $frameCount."
+        }
+        require(options.useGlobal256Palette) {
+            "Streaming QIF encoding requires one global palette."
+        }
+
+        val paletteSize = normalizePaletteSize(options.paletteColorCount)
+        val palette = buildPaletteFromRgbaFrameProvider(
+            frameCount, frameProvider, width, height, paletteSize, options
+        )
+        val paletteBits = Integer.numberOfTrailingZeros(paletteSize)
+        val output = ByteArrayOutputStream()
+
+        writeAscii(output, "GIF89a")
+        writeShortLE(output, width)
+        writeShortLE(output, height)
+        output.write((1 shl 7) or (7 shl 4) or (paletteBits - 1))
+        output.write(0)
+        output.write(0)
+        writePalette(output, palette, paletteSize)
+        output.write(0x21)
+        output.write(0xFF)
+        output.write(11)
+        writeAscii(output, "NETSCAPE2.0")
+        output.write(3)
+        output.write(1)
+        writeShortLE(output, options.loopCount)
+        output.write(0)
+
+        val delayCentiseconds = max(1, (100f / options.fps.toFloat()).toInt())
+        for (frameIndex in 0 until frameCount) {
+            val rgba = frameProvider(frameIndex)
+            require(rgba.size == width * height * 4) {
+                "RGBA frame $frameIndex has an invalid byte count."
+            }
+            val indexed = mapRgbaToPalette(
+                rgba, width, height, palette, options.ditherMode, options.ditherStrength, options
+            )
+            output.write(0x21)
+            output.write(0xF9)
+            output.write(4)
+            output.write(0x04)
+            writeShortLE(output, delayCentiseconds)
+            output.write(0)
+            output.write(0)
+            output.write(0x2C)
+            writeShortLE(output, 0)
+            writeShortLE(output, 0)
+            writeShortLE(output, width)
+            writeShortLE(output, height)
+            output.write(paletteBits - 1)
+            writeLzwImageData(output, max(2, paletteBits), indexed)
+        }
+        output.write(0x3B)
+        output.flush()
+        return output.toByteArray()
     }
 
     private fun mapRgbaToPalette(
