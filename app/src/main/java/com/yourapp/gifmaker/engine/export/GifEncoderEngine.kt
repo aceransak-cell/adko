@@ -16,6 +16,10 @@ import kotlin.math.min
  */
 class GifEncoderEngine {
 
+    private companion object {
+        const val MAX_RGBA_COLOR_CACHE_ENTRIES = 8_192
+    }
+
     enum class DitherMode {
         FLOYD_STEINBERG,
         ORDERED_LIGHT,
@@ -376,7 +380,10 @@ class GifEncoderEngine {
     ): ByteArray {
         val pixelCount = width * height
         val indexed = ByteArray(pixelCount)
-        val cache = HashMap<Int, Int>(2048)
+        // Noisy photographic frames can contain nearly one RGB value per pixel.
+        // Cap the exact-color memoization table so a single frame cannot grow an
+        // unbounded HashMap; misses use the same nearest-palette calculation.
+        val cache = HashMap<Int, Int>(MAX_RGBA_COLOR_CACHE_ENTRIES)
         val useErrorDiffusion = ditherMode == DitherMode.FLOYD_STEINBERG
         val redBuffer = if (useErrorDiffusion) IntArray(pixelCount) else null
         val greenBuffer = if (useErrorDiffusion) IntArray(pixelCount) else null
@@ -419,8 +426,10 @@ class GifEncoderEngine {
                 }
 
                 val key = (red shl 16) or (green shl 8) or blue
-                val paletteIndex = cache[key] ?: findNearestPaletteIndex(red, green, blue, palette)
-                    .also { cache[key] = it }
+                val cachedIndex = cache[key]
+                val paletteIndex = cachedIndex ?: findNearestPaletteIndex(red, green, blue, palette).also {
+                    if (cache.size < MAX_RGBA_COLOR_CACHE_ENTRIES) cache[key] = it
+                }
                 indexed[index] = paletteIndex.toByte()
 
                 if (useErrorDiffusion) {
