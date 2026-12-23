@@ -108,25 +108,30 @@ class QifExportCoordinator(
             File.createTempFile("adko-qif-frames-", ".rgba", temporaryDirectory)
         }, encoderExecutor).thenCompose { frameFile ->
             val frameBytes = QifRenderSpec.DEFAULT.frameByteCountRgba
-            val renderFuture = eglThread.execute {
-                RandomAccessFile(frameFile, "rw").use { spool ->
-                    spool.setLength(frameBytes.toLong() * QifRenderSpec.DEFAULT.totalFrames)
-                    renderPipeline.renderSequenceTo(
-                        sourceTextureId = sourceTextureId,
-                        sourceWidth = sourceWidth,
-                        sourceHeight = sourceHeight,
-                        thicknessRatioProvider = thicknessRatioProvider,
-                        onFrameRgbaReady = { frameIndex, rgba ->
-                            require(rgba.size == frameBytes) {
-                                "Rendered frame $frameIndex has an invalid byte count."
-                            }
-                            spool.seek(frameIndex.toLong() * frameBytes)
-                            spool.write(rgba)
-                        },
-                        onProgress = onProgress,
-                        sourceTextureProvider = sourceTextureProvider
-                    )
+            val renderFuture = try {
+                eglThread.execute {
+                    RandomAccessFile(frameFile, "rw").use { spool ->
+                        spool.setLength(frameBytes.toLong() * QifRenderSpec.DEFAULT.totalFrames)
+                        renderPipeline.renderSequenceTo(
+                            sourceTextureId = sourceTextureId,
+                            sourceWidth = sourceWidth,
+                            sourceHeight = sourceHeight,
+                            thicknessRatioProvider = thicknessRatioProvider,
+                            onFrameRgbaReady = { frameIndex, rgba ->
+                                require(rgba.size == frameBytes) {
+                                    "Rendered frame $frameIndex has an invalid byte count."
+                                }
+                                spool.seek(frameIndex.toLong() * frameBytes)
+                                spool.write(rgba)
+                            },
+                            onProgress = onProgress,
+                            sourceTextureProvider = sourceTextureProvider
+                        )
+                    }
                 }
+            } catch (error: Throwable) {
+                frameFile.delete()
+                throw error
             }
 
             renderFuture.thenApplyAsync({
