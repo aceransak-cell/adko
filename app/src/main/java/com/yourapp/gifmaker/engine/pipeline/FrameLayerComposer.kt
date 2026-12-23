@@ -106,13 +106,19 @@ object FrameLayerComposer {
         }
 
         // 3. قص دائري بنصف قطر 160px داخل 320x320
-        val circularBase = CircularMaskEngine.applyCircularCrop(
-            source = mirrored,
-            outerRadius = RenderConfig.OUTER_RADIUS,
-            backgroundColor = request.backgroundColor
-        )
-        if (!mirrored.isRecycled) mirrored.recycle()
+        val circularBase = try {
+            CircularMaskEngine.applyCircularCrop(
+                source = mirrored,
+                outerRadius = RenderConfig.OUTER_RADIUS,
+                backgroundColor = request.backgroundColor
+            )
+        } finally {
+            if (!mirrored.isRecycled) mirrored.recycle()
+        }
 
+        // If any later layer fails, do not strand the newly allocated output bitmap.
+        var compositionCompleted = false
+        try {
         val canvas = Canvas(circularBase)
 
         // قص رسم المخطوطة داخل نصف القطر الداخلي للإطار حتى لا تتداخل مع الإطار المعدني
@@ -223,6 +229,12 @@ object FrameLayerComposer {
             LiquidMetalFlowShader.drawLiquidMetalBand(canvas, uniforms)
         }
 
+        compositionCompleted = true
         return circularBase
+        } finally {
+            if (!compositionCompleted && !circularBase.isRecycled) {
+                circularBase.recycle()
+            }
+        }
     }
 }
