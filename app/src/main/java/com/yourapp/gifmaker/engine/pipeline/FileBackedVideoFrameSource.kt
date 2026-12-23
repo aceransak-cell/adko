@@ -115,9 +115,14 @@ class FileBackedVideoFrameSource private constructor(
                 "Unable to create the source cache directory."
             }
             val staleBefore = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
-            cacheDirectory.listFiles()?.filter {
-                it.isDirectory && it.name.startsWith("adko-source-") && it.lastModified() < staleBefore
-            }?.forEach { it.deleteRecursively() }
+            cacheDirectory.listFiles()?.filter { file ->
+                file.lastModified() < staleBefore && (
+                    (file.isDirectory && file.name.startsWith("adko-source-")) ||
+                    (file.isFile && file.name.startsWith("adko-qif-frames-") && file.name.endsWith(".rgba"))
+                )
+            }?.forEach { file ->
+                if (file.isDirectory) file.deleteRecursively() else file.delete()
+            }
             check(cacheDirectory.usableSpace >= MIN_FREE_CACHE_BYTES) {
                 "Not enough free cache space to safely extract the video frames."
             }
