@@ -38,6 +38,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import java.util.LinkedHashMap
 
 class EditorViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -50,10 +51,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private var previewRenderJob: Job? = null
     @Volatile private var previewRequestGeneration: Long = 0L
 
-    // At 210x210 ARGB_8888, 60 cached frames require about 10 MiB.
+    // A small access-ordered cache avoids retaining all 60 stylized frames.
+    // Four 210x210 ARGB_8888 entries stay below roughly 0.7 MiB.
     // The cache owns these bitmaps; FrameLayerComposer only borrows them.
+    private val calligraphyCacheLimit = 4
     private var cachedCalligraphySignature: String = ""
-    private val stylizedCalligraphyCache = HashMap<Int, Bitmap>(RenderConfig.FRAME_COUNT)
+    private val stylizedCalligraphyCache = LinkedHashMap<Int, Bitmap>(8, 0.75f, true)
 
     private fun calligraphyCacheSignature(state: EditorUiState, palette: IntArray): String {
         val bitmap = state.calligraphyBitmap
@@ -146,6 +149,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             applyLiquidReflection = state.applyLiquidToCalligraphy && state.enableLiquidMetalBand
         )
         stylizedCalligraphyCache[index] = styled
+        while (stylizedCalligraphyCache.size > calligraphyCacheLimit) {
+            val eldest = stylizedCalligraphyCache.entries.iterator()
+            if (!eldest.hasNext()) break
+            val evicted = eldest.next().value
+            eldest.remove()
+            if (!evicted.isRecycled) evicted.recycle()
+        }
         return styled.copy(Bitmap.Config.ARGB_8888, false)
     }
 
