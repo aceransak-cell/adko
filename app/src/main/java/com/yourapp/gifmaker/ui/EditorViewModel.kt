@@ -178,6 +178,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         viewModelScope.launch {
+            var pendingExtractedFrames: List<Bitmap>? = null
             try {
                 val extracted = withContext(Dispatchers.IO) {
                     if (isVideo) {
@@ -211,9 +212,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     }
                 }
 
+                pendingExtractedFrames = extracted
                 previewRenderJob?.cancelAndJoin()
                 val oldFrames = sourceFrames
                 sourceFrames = extracted
+                pendingExtractedFrames = null
                 BatchRenderManager.recycleFrames(oldFrames)
 
                 _uiState.update {
@@ -225,6 +228,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 refreshSinglePreview(frameIndex = 0)
             } catch (cancelled: CancellationException) {
+                _uiState.update {
+                    it.copy(isRendering = false, progressText = "", statusMessage = "تم إلغاء استيراد الوسائط")
+                }
                 throw cancelled
             } catch (_: OutOfMemoryError) {
                 _uiState.update {
@@ -242,6 +248,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         statusMessage = "تعذر استيراد ${if (isVideo) "الفيديو" else "الصورة"}: ${error.localizedMessage ?: "خطأ غير معروف"}"
                     )
                 }
+            } finally {
+                pendingExtractedFrames?.let { BatchRenderManager.recycleFrames(it) }
             }
         }
     }
