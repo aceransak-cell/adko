@@ -1,7 +1,6 @@
 package com.yourapp.gifmaker.engine.opengl
 
 import android.opengl.GLES30
-import java.nio.ByteBuffer
 
 /** Mirror pass draws only the media and its mirrored wings; no metal or glyphs. */
 interface QifMirrorBlurPass {
@@ -47,6 +46,7 @@ class QifRenderPipeline(
     private val mirrorInnerRadius: Float = 0.80f
 ) {
     private val readback = GlOffscreenReadbackPipeline(spec, pboSlotCount)
+    private val rowScratch = ByteArray(spec.sizePx * 4)
     private var prepared = false
 
     fun prepare(environmentTextureId: Int, innerMaskTextureId: Int) {
@@ -216,18 +216,24 @@ class QifRenderPipeline(
         }
     }
 
-    private fun flipRowsToTopDown(source: ByteBuffer): ByteArray {
-        require(source.remaining() == spec.frameByteCountRgba) {
-            "Unexpected PBO byte count: ${source.remaining()}."
+    /**
+     * Flips the detached PBO result in place. Reusing one scanline scratch
+     * buffer avoids allocating a second 409,600-byte array for every frame.
+     */
+    private fun flipRowsToTopDown(pixels: ByteArray): ByteArray {
+        require(pixels.size == spec.frameByteCountRgba) {
+            "Unexpected PBO byte count: ${pixels.size}."
         }
-        val input = source.duplicate()
-        val output = ByteArray(spec.frameByteCountRgba)
         val rowBytes = spec.sizePx * 4
-        for (row in 0 until spec.sizePx) {
-            input.position((spec.sizePx - 1 - row) * rowBytes)
-            input.get(output, row * rowBytes, rowBytes)
+        val lastRow = spec.sizePx - 1
+        for (row in 0 until spec.sizePx / 2) {
+            val topOffset = row * rowBytes
+            val bottomOffset = (lastRow - row) * rowBytes
+            System.arraycopy(pixels, topOffset, rowScratch, 0, rowBytes)
+            System.arraycopy(pixels, bottomOffset, pixels, topOffset, rowBytes)
+            System.arraycopy(rowScratch, 0, pixels, bottomOffset, rowBytes)
         }
-        return output
+        return pixels
     }
 
     private fun checkPrepared() {
