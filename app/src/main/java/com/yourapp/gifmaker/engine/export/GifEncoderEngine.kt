@@ -428,8 +428,12 @@ class GifEncoderEngine {
 
                 val key = ((red ushr 3) shl 10) or ((green ushr 3) shl 5) or (blue ushr 3)
                 val cachedIndex = cache[key]
-                val paletteIndex = if (cachedIndex >= 0) cachedIndex else {
-                    findNearestPaletteIndex(red, green, blue, palette).also { cache[key] = it }
+                val paletteIndex = if (!useErrorDiffusion && cachedIndex >= 0) {
+                    cachedIndex
+                } else {
+                    findNearestPaletteIndex(red, green, blue, palette).also {
+                        if (!useErrorDiffusion) cache[key] = it
+                    }
                 }
                 indexed[index] = paletteIndex.toByte()
 
