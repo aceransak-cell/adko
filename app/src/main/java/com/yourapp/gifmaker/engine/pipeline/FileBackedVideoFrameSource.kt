@@ -29,13 +29,14 @@ class FileBackedVideoFrameSource private constructor(
         require(index in files.indices)
         require(!bitmap.isRecycled && bitmap.width > 0 && bitmap.height > 0)
         val target = File(directory, "frame-%03d.png".format(index))
-        FileOutputStream(target).use { output ->
+        val staging = File(directory, "frame-%03d.part".format(index))
+        FileOutputStream(staging).use { output ->
             check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) {
                 "Unable to encode source frame $index."
             }
             output.flush()
-            output.fd.sync()
         }
+        check(staging.renameTo(target)) { "Unable to finalize source frame $index." }
         files[index] = target
         val uniqueBytes = files.filterNotNull().distinct().sumOf { it.length() }
         check(uniqueBytes <= MAX_TOTAL_SOURCE_BYTES) {
