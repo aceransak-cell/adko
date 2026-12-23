@@ -98,11 +98,16 @@ class FileBackedVideoFrameSource private constructor(
     }
 
     @Synchronized
+    fun clearDecodedCache() {
+        cache.values.forEach { if (!it.isRecycled) it.recycle() }
+        cache.clear()
+    }
+
+    @Synchronized
     override fun close() {
         if (closed) return
         closed = true
-        cache.values.forEach { if (!it.isRecycled) it.recycle() }
-        cache.clear()
+        clearDecodedCache()
         directory.deleteRecursively()
     }
 
