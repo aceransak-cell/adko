@@ -121,6 +121,7 @@ class QifRenderPipeline(
         val mode = resolveAspectMode(sourceWidth, sourceHeight)
         val aspectRatio = sourceWidth.toFloat() / sourceHeight.toFloat()
         val completed = if (collectFrames) arrayOfNulls<ByteArray>(spec.totalFrames) else null
+        val receivedFrames = BooleanArray(spec.totalFrames)
         var completedCount = 0
 
         fun collectReady() {
@@ -128,6 +129,8 @@ class QifRenderPipeline(
                 val ready = readback.pollCompletedFrame() ?: return
                 val (index, rgba) = ready
                 check(index in 0 until spec.totalFrames) { "Unexpected PBO frame index $index." }
+                check(!receivedFrames[index]) { "Duplicate PBO frame index $index." }
+                receivedFrames[index] = true
                 val bytes = flipRowsToTopDown(rgba)
                 if (completed != null) {
                     check(completed[index] == null) { "Duplicate PBO frame index $index." }
@@ -220,6 +223,9 @@ class QifRenderPipeline(
             GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, 0)
         }
 
+        check(completedCount == spec.totalFrames && receivedFrames.all { it }) {
+            "The render pipeline completed $completedCount of ${spec.totalFrames} unique frames."
+        }
         return completed?.let { frames ->
             List(spec.totalFrames) { index ->
                 requireNotNull(frames[index]) { "Missing rendered frame $index." }
