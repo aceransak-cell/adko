@@ -32,6 +32,7 @@ class EglOffscreenThread(
     private var context: EGLContext = EGL14.EGL_NO_CONTEXT
     private var surface: EGLSurface = EGL14.EGL_NO_SURFACE
 
+    @Synchronized
     fun start() {
         check(!closed.get()) { "EGL executor is closed." }
         if (!started.compareAndSet(false, true)) return
@@ -40,7 +41,7 @@ class EglOffscreenThread(
 
         val latch = CountDownLatch(1)
         var failure: Throwable? = null
-        check(handler.post {
+        val posted = handler.post {
             try {
                 initializeEgl()
             } catch (error: Throwable) {
@@ -48,15 +49,25 @@ class EglOffscreenThread(
             } finally {
                 latch.countDown()
             }
-        }) { "Unable to post EGL initialization." }
+        }
+        if (!posted) {
+            close()
+            throw IllegalStateException("Unable to post EGL initialization.")
+        }
 
-        check(latch.await(15, TimeUnit.SECONDS)) { "Timed out creating the EGL context." }
+        if (!latch.await(15, TimeUnit.SECONDS)) {
+            // Do not leave a HandlerThread alive when initialization stalls.
+            // close() queues cleanup behind any initialization already in flight.
+            close()
+            throw IllegalStateException("Timed out creating the EGL context.")
+        }
         failure?.let {
             close()
             throw IllegalStateException("EGL ES 3 initialization failed.", it)
         }
     }
 
+    @Synchronized
     fun <T> execute(block: () -> T): CompletableFuture<T> {
         check(started.get() && !closed.get()) { "Start EGL executor before submitting work." }
         val result = CompletableFuture<T>()
@@ -117,6 +128,7 @@ class EglOffscreenThread(
         check(EGL14.eglMakeCurrent(display, surface, surface, context)) { eglError("eglMakeCurrent") }
     }
 
+    @Synchronized
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         if (!started.get()) return
@@ -148,6 +160,13 @@ class EglOffscreenThread(
             }
         }
         thread.quitSafely()
+        if (Thread.currentThread() !== thread) {
+            try {
+                thread.join(10_000)
+            } catch (interrupted: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
     }
 
     private fun eglError(operation: String): String =
