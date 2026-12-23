@@ -97,6 +97,14 @@ object VideoFrameExtractor {
         }
     }
 
+    /**
+     * A still image is immutable input shared by all output timestamps.
+     * Reusing one owned Bitmap avoids allocating 60 identical 320x320 copies
+     * (about 23.4 MiB) for a single-image export.
+     *
+     * Callers must treat returned entries as read-only. recycleFrames() is
+     * duplicate-safe and releases the shared instance exactly once.
+     */
     fun generateStaticImageFrames(
         sourceBitmap: Bitmap,
         frameCount: Int = RenderConfig.FRAME_COUNT
@@ -104,20 +112,10 @@ object VideoFrameExtractor {
         require(!sourceBitmap.isRecycled) { "الصورة المصدر غير متاحة." }
         val safeCount = frameCount.coerceIn(1, RenderConfig.FRAME_COUNT)
         val cropped = centerCropToCanvas(sourceBitmap, RenderConfig.CANVAS_SIZE)
-        val frames = ArrayList<Bitmap>(safeCount)
-        try {
-            frames.add(cropped)
-            repeat(safeCount - 1) {
-                frames.add(cropped.copy(Bitmap.Config.ARGB_8888, true))
-            }
-            return frames
-        } catch (error: OutOfMemoryError) {
-            recycleFrames(frames)
-            if (!cropped.isRecycled && !frames.contains(cropped)) cropped.recycle()
-            throw error
-        } catch (error: Exception) {
-            recycleFrames(frames)
-            if (!cropped.isRecycled && !frames.contains(cropped)) cropped.recycle()
+        return try {
+            List(safeCount) { cropped }
+        } catch (error: Throwable) {
+            if (!cropped.isRecycled) cropped.recycle()
             throw error
         }
     }
