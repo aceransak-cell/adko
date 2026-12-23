@@ -25,11 +25,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 class QifExportCoordinator(
     private val eglThread: EglOffscreenThread,
     private val renderPipeline: QifRenderPipeline,
-    private val temporaryDirectory: File = File(System.getProperty("java.io.tmpdir") ?: "."),
     private val gifExporter: SmartGifExporter = SmartGifExporter(),
     private val encoderExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "QifGifEncoder").apply { isDaemon = true }
-    }
+    },
+    private val temporaryDirectory: File = File(System.getProperty("java.io.tmpdir") ?: ".")
 ) : Closeable {
     private val prepared = AtomicBoolean(false)
     private val closed = AtomicBoolean(false)
