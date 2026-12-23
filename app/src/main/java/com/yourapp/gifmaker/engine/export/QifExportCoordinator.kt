@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class QifExportCoordinator(
     private val eglThread: EglOffscreenThread,
     private val renderPipeline: QifRenderPipeline,
+    private val temporaryDirectory: File = File(System.getProperty("java.io.tmpdir") ?: "."),
     private val gifExporter: SmartGifExporter = SmartGifExporter(),
     private val encoderExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "QifGifEncoder").apply { isDaemon = true }
@@ -98,7 +99,13 @@ class QifExportCoordinator(
         // Frames may complete out of order from the PBO ring, so each is written
         // at its deterministic frame offset rather than appended blindly.
         return CompletableFuture.supplyAsync({
-            File.createTempFile("adko-qif-frames-", ".rgba")
+            check(temporaryDirectory.exists() || temporaryDirectory.mkdirs()) {
+                "Unable to create the temporary export directory."
+            }
+            check(temporaryDirectory.isDirectory && temporaryDirectory.canWrite()) {
+                "The temporary export directory is not writable."
+            }
+            File.createTempFile("adko-qif-frames-", ".rgba", temporaryDirectory)
         }, encoderExecutor).thenCompose { frameFile ->
             val frameBytes = QifRenderSpec.DEFAULT.frameByteCountRgba
             val renderFuture = eglThread.execute {
@@ -233,7 +240,8 @@ class QifExportCoordinator(
             metallic: Float = 0.92f,
             roughness: Float = 0.22f,
             specularIntensity: Float = 0.9f,
-            proceduralRecipeId: Int = 0
+            proceduralRecipeId: Int = 0,
+            temporaryDirectory: File = File(System.getProperty("java.io.tmpdir") ?: ".")
         ): QifExportCoordinator {
             val egl = EglOffscreenThread(spec.sizePx, spec.sizePx)
             val pipeline = QifGlesPipelineFactory.create(
@@ -249,7 +257,7 @@ class QifExportCoordinator(
                 specularIntensity = specularIntensity,
                 proceduralRecipeId = proceduralRecipeId
             )
-            return QifExportCoordinator(egl, pipeline)
+            return QifExportCoordinator(egl, pipeline, temporaryDirectory = temporaryDirectory)
         }
     }
 }
