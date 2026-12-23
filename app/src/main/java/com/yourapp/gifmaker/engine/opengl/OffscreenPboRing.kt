@@ -43,10 +43,9 @@ class OffscreenPboRing(
         ownerThreadId = Thread.currentThread().id
 
         val ids = IntArray(slotCount)
-        GLES30.glGenBuffers(slotCount, ids, 0)
-        checkNoGlError("glGenBuffers")
-
         try {
+            GLES30.glGenBuffers(slotCount, ids, 0)
+            checkNoGlError("glGenBuffers")
             for (i in ids.indices) {
                 check(ids[i] != 0) { "OpenGL returned an invalid PBO id at slot $i." }
                 slots[i].bufferId = ids[i]
