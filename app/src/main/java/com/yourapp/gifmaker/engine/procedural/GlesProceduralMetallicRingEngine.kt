@@ -26,7 +26,6 @@ class GlesProceduralMetallicRingEngine(
     private var indexBuffer = 0
     private var indexCount = 0
     private var ownerThread: Long? = null
-    private var lastThickness = -1f
     private val recipe = catalog.recipeAt(recipeId)
     private val projection = FloatArray(16)
     private val view = FloatArray(16)
@@ -57,10 +56,6 @@ class GlesProceduralMetallicRingEngine(
         checkReady()
         require(environmentTextureId >= 0 && innerMaskTextureId >= 0)
         val thickness = thicknessRatio.coerceIn(3f / 160f, 12f / 160f)
-        if (kotlin.math.abs(thickness - lastThickness) > 0.00001f) {
-            uploadMesh(ProceduralFrameMeshBuilder.build(recipe, thickness, radialSegments, tubeSegments))
-            lastThickness = thickness
-        }
 
         Matrix.setIdentityM(model, 0)
         Matrix.rotateM(model, 0, (timeSeconds * 1.8f + recipe.envRotationDeg) % 360f, 0f, 0f, 1f)
@@ -78,6 +73,7 @@ class GlesProceduralMetallicRingEngine(
         uniform1f("uClearCoat", recipe.clearCoat)
         uniform1f("uCoatRoughness", recipe.clearCoatRoughness)
         uniform1f("uEngravingDepth", recipe.engravingDepth)
+        uniform1f("uThicknessRatio", thickness)
         uniform1f("uTime", timeSeconds)
         uniformPalette()
 
@@ -156,7 +152,6 @@ class GlesProceduralMetallicRingEngine(
         indexBuffer = 0
         indexCount = 0
         ownerThread = null
-        lastThickness = -1f
     }
 
     private fun uniformPalette() {
@@ -236,15 +231,31 @@ class GlesProceduralMetallicRingEngine(
             layout(location=2) in vec2 aUv;
             uniform mat4 uMvp;
             uniform mat4 uModel;
+            uniform float uThicknessRatio;
             out vec3 vWorld;
             out vec3 vNormal;
             out vec2 vUv;
             void main() {
-                vec4 world = uModel * vec4(aPosition, 1.0);
+                // The mesh is uploaded once at the nominal 8px thickness.
+                // Reconstruct the torus cross-section in the vertex shader so
+                // animated 3-12px thickness changes do not rebuild CPU meshes
+                // or reallocate/upload VBO and IBO storage on every frame.
+                const float BASE_THICKNESS = 8.0 / 160.0;
+                const float BASE_CENTER_RADIUS = 1.0 - BASE_THICKNESS * 0.5;
+                float thicknessScale = uThicknessRatio / BASE_THICKNESS;
+                float radialLength = length(aPosition.xy);
+                vec2 radialDirection = normalize(aPosition.xy);
+                float adjustedRadius = 1.0 - uThicknessRatio * 0.5
+                    + (radialLength - BASE_CENTER_RADIUS) * thicknessScale;
+                vec3 adjustedPosition = vec3(
+                    radialDirection * adjustedRadius,
+                    aPosition.z * thicknessScale
+                );
+                vec4 world = uModel * vec4(adjustedPosition, 1.0);
                 vWorld = world.xyz;
                 vNormal = normalize(mat3(uModel) * aNormal);
                 vUv = aUv;
-                gl_Position = uMvp * vec4(aPosition, 1.0);
+                gl_Position = uMvp * vec4(adjustedPosition, 1.0);
             }
         """
         const val FRAGMENT_SHADER = """#version 300 es
