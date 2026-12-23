@@ -709,7 +709,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     metallic = state.metallic,
                     roughness = state.roughness,
                     specularIntensity = state.specularIntensity,
-                    proceduralRecipeId = state.selectedProceduralRecipeId
+                    proceduralRecipeId = state.selectedProceduralRecipeId,
+                    temporaryDirectory = getApplication<Application>().cacheDir
                 )
 
                 val result = withContext(Dispatchers.Default) {
