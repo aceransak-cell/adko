@@ -703,6 +703,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     metallicBoost = state.metallic
                 )
                 val videoSource = videoFrameSource
+                // Export reads each frame once; release the preview LRU before EGL starts.
+                videoSource?.clearDecodedCache()
                 if (videoSource == null && sourceFrames.isEmpty()) {
                     throw IllegalStateException("لا توجد وسائط مصدر للتصدير.")
                 }
