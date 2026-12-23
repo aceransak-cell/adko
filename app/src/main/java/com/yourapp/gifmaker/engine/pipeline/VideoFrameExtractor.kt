@@ -17,6 +17,75 @@ import kotlin.math.max
  */
 object VideoFrameExtractor {
 
+    /**
+     * Extracts directly into a private cache directory. Each decoded Bitmap is
+     * cropped, persisted, and recycled before the next timestamp is requested.
+     */
+    fun extractVideoFrameSource(
+        context: Context,
+        videoUri: Uri,
+        cacheDirectory: java.io.File,
+        startTimeMs: Long = 0L,
+        frameCount: Int = RenderConfig.FRAME_COUNT,
+        fps: Int = RenderConfig.FPS,
+        onProgress: ((Int, Int) -> Unit)? = null
+    ): FileBackedVideoFrameSource {
+        val safeCount = frameCount.coerceIn(1, RenderConfig.FRAME_COUNT)
+        val stepUs = 1_000_000L / fps.coerceAtLeast(1)
+        val startUs = startTimeMs.coerceAtLeast(0L) * 1_000L
+        val retriever = MediaMetadataRetriever()
+        var source: FileBackedVideoFrameSource? = null
+        try {
+            retriever.setDataSource(context, videoUri)
+            source = FileBackedVideoFrameSource.create(cacheDirectory, safeCount)
+            val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+            val durationUs = durationMs * 1_000L
+            val spanUs = (safeCount - 1L) * stepUs
+            val effectiveStart = if (durationUs > 0L && startUs + spanUs > durationUs) {
+                (durationUs - spanUs).coerceAtLeast(0L)
+            } else startUs
+
+            for (index in 0 until safeCount) {
+                val targetUs = effectiveStart + index * stepUs
+                val raw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                    retriever.getScaledFrameAtTime(
+                        targetUs, MediaMetadataRetriever.OPTION_CLOSEST,
+                        RenderConfig.CANVAS_SIZE, RenderConfig.CANVAS_SIZE
+                    ) ?: retriever.getFrameAtTime(targetUs, MediaMetadataRetriever.OPTION_CLOSEST)
+                } else {
+                    retriever.getFrameAtTime(targetUs, MediaMetadataRetriever.OPTION_CLOSEST)
+                }
+
+                if (raw != null) {
+                    val cropped = try {
+                        centerCropToCanvas(raw, RenderConfig.CANVAS_SIZE)
+                    } finally {
+                        if (!raw.isRecycled) raw.recycle()
+                    }
+                    try {
+                        source.writeFrame(index, cropped)
+                    } finally {
+                        if (!cropped.isRecycled) cropped.recycle()
+                    }
+                } else {
+                    if (index == 0) {
+                        throw IllegalStateException("لم يتمكن النظام من فك أول إطار من الفيديو.")
+                    }
+                    source.reuseFrame(index, index - 1)
+                }
+                onProgress?.invoke(index + 1, safeCount)
+            }
+            source.seal()
+            return source
+        } catch (error: Throwable) {
+            source?.close()
+            throw error
+        } finally {
+            try { retriever.release() } catch (_: RuntimeException) { }
+        }
+    }
+
     fun extractVideoFrames(
         context: Context,
         videoUri: Uri,
