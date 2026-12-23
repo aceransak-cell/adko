@@ -2,7 +2,6 @@ package com.yourapp.gifmaker.engine.opengl
 
 import android.opengl.GLES30
 import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.util.ArrayDeque
 
 /**
@@ -114,7 +113,7 @@ class OffscreenPboRing(
      * The returned buffer is a detached heap copy and remains valid after
      * this method returns. No GPU wait is issued.
      */
-    fun pollReady(): Pair<Int, ByteBuffer>? {
+    fun pollReady(): Pair<Int, ByteArray>? {
         checkReady()
         val slotIndex = pendingOrder.peekFirst() ?: return null
         val slot = slots[slotIndex]
@@ -134,6 +133,10 @@ class OffscreenPboRing(
             }
         }
 
+        // Allocate the final heap frame before mapping. The old implementation
+        // allocated a new direct buffer here and copied it again into a ByteArray
+        // in QifRenderPipeline, retaining avoidable native-memory pressure.
+        val copy = ByteArray(spec.frameByteCountRgba)
         GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, slot.bufferId)
         val mapped = GLES30.glMapBufferRange(
             GLES30.GL_PIXEL_PACK_BUFFER,
@@ -148,16 +151,19 @@ class OffscreenPboRing(
             throw IllegalStateException("PBO mapping returned null for frame ${slot.frameIndex}.")
         }
 
-        val copy = ByteBuffer.allocateDirect(spec.frameByteCountRgba).order(ByteOrder.nativeOrder())
-        mapped.position(0)
-        copy.put(mapped)
-        copy.flip()
-
+        var readFailure: Throwable? = null
+        try {
+            mapped.position(0)
+            mapped.get(copy)
+        } catch (error: Throwable) {
+            readFailure = error
+        }
         val unmapped = GLES30.glUnmapBuffer(GLES30.GL_PIXEL_PACK_BUFFER)
         GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, 0)
 
         val frameIndex = slot.frameIndex
         retireSlot(slotIndex)
+        readFailure?.let { throw it }
         check(unmapped) { "PBO contents became invalid while reading frame $frameIndex." }
         return frameIndex to copy
     }
