@@ -23,6 +23,8 @@ import com.yourapp.gifmaker.model.FrameStyle
 import com.yourapp.gifmaker.model.MirrorMode
 import com.yourapp.gifmaker.model.RenderConfig
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Job
@@ -44,6 +46,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private var sourceFrames: List<Bitmap> = emptyList()
     private var exportJob: Job? = null
     private var previewPlaybackJob: Job? = null
+    private var previewRenderJob: Job? = null
+    private var previewRequestGeneration: Long = 0L
 
     // At 210x210 ARGB_8888, 60 cached frames require about 10 MiB.
     // The cache owns these bitmaps; FrameLayerComposer only borrows them.
@@ -206,6 +210,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     }
                 }
 
+                previewRenderJob?.cancelAndJoin()
                 val oldFrames = sourceFrames
                 sourceFrames = extracted
                 BatchRenderManager.recycleFrames(oldFrames)
@@ -449,53 +454,102 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         refreshSinglePreview()
     }
 
+    /**
+     * Schedules preview composition off the main thread. Each request invalidates
+     * the previous generation; stale completed bitmaps are always recycled rather
+     * than being published over a newer editor state.
+     */
     fun refreshSinglePreview(frameIndex: Int = _uiState.value.previewFrameIndex) {
+        requestPreview(frameIndex)
+    }
+
+    private fun requestPreview(frameIndex: Int): Job? {
         val state = _uiState.value
         val safeIndex = frameIndex.coerceIn(0, state.frameCount.coerceAtLeast(1) - 1)
-        val src = sourceFrames.getOrNull(safeIndex) ?: sourceFrames.firstOrNull() ?: return
-        val palette = SmartGradientPalette.generate(
-            baseColor = state.baseColorArgb,
-            colorCount = state.gradientColorCount,
-            metallicBoost = state.metallic
-        )
+        val source = sourceFrames.getOrNull(safeIndex) ?: sourceFrames.firstOrNull() ?: return null
+        val generation = ++previewRequestGeneration
+        previewRenderJob?.cancel()
 
-        val cachedCalligraphy = getOrBuildStylizedCalligraphy(state, safeIndex, palette)
-        val preview = FrameLayerComposer.composeFrame(
-            FrameLayerComposer.ComposeRequest(
-                frameIndex = safeIndex,
-                totalFrames = state.frameCount,
-                baseMediaFrame = src,
-                mirrorMode = state.mirrorMode,
-                frameStyle = state.frameStyle,
-                frameMotionPreset = state.frameMotionPreset,
-                baseBezelThicknessPx = state.bezelThicknessPx,
-                baseBezelAngleDeg = state.bezelBaseAngleDeg,
-                calligraphyBitmap = state.calligraphyBitmap,
-                preStyledCalligraphyBitmap = cachedCalligraphy,
-                recyclePreStyledCalligraphyBitmap = cachedCalligraphy != null,
-                calligraphyMotionPreset = state.calligraphyMotionPreset,
-                calligraphyOffsetX = state.calligraphyOffsetX,
-                calligraphyOffsetY = state.calligraphyOffsetY,
-                calligraphyRotationDeg = state.calligraphyRotationDeg,
-                calligraphyScale = state.calligraphyScale,
-                applySmartGradientToCalligraphy = state.applySmartGradientToCalligraphy,
-                applyChromeSheenToCalligraphy = state.applyChromeSheenToCalligraphy,
-                applyLiquidToCalligraphy = state.applyLiquidToCalligraphy,
-                calligraphyEngraved = state.calligraphyEngraved,
-                chromeFinishMode = state.chromeFinishMode,
-                enableLiquidMetalBand = state.enableLiquidMetalBand,
-                palette = palette,
-                metallic = state.metallic,
-                roughness = state.roughness,
-                specularIntensity = state.specularIntensity
-            )
-        )
+        return viewModelScope.launch(Dispatchers.Default) {
+            var rendered: Bitmap? = null
+            try {
+                val palette = SmartGradientPalette.generate(
+                    baseColor = state.baseColorArgb,
+                    colorCount = state.gradientColorCount,
+                    metallicBoost = state.metallic
+                )
+                val cachedCalligraphy = getOrBuildStylizedCalligraphy(state, safeIndex, palette)
+                rendered = try {
+                    FrameLayerComposer.composeFrame(
+                        FrameLayerComposer.ComposeRequest(
+                            frameIndex = safeIndex,
+                            totalFrames = state.frameCount,
+                            baseMediaFrame = source,
+                            mirrorMode = state.mirrorMode,
+                            frameStyle = state.frameStyle,
+                            frameMotionPreset = state.frameMotionPreset,
+                            baseBezelThicknessPx = state.bezelThicknessPx,
+                            baseBezelAngleDeg = state.bezelBaseAngleDeg,
+                            calligraphyBitmap = state.calligraphyBitmap,
+                            preStyledCalligraphyBitmap = cachedCalligraphy,
+                            recyclePreStyledCalligraphyBitmap = cachedCalligraphy != null,
+                            calligraphyMotionPreset = state.calligraphyMotionPreset,
+                            calligraphyOffsetX = state.calligraphyOffsetX,
+                            calligraphyOffsetY = state.calligraphyOffsetY,
+                            calligraphyRotationDeg = state.calligraphyRotationDeg,
+                            calligraphyScale = state.calligraphyScale,
+                            applySmartGradientToCalligraphy = state.applySmartGradientToCalligraphy,
+                            applyChromeSheenToCalligraphy = state.applyChromeSheenToCalligraphy,
+                            applyLiquidToCalligraphy = state.applyLiquidToCalligraphy,
+                            calligraphyEngraved = state.calligraphyEngraved,
+                            chromeFinishMode = state.chromeFinishMode,
+                            enableLiquidMetalBand = state.enableLiquidMetalBand,
+                            palette = palette,
+                            metallic = state.metallic,
+                            roughness = state.roughness,
+                            specularIntensity = state.specularIntensity
+                        )
+                    )
+                } finally {
+                    // FrameLayerComposer owns and recycles this short-lived copy.
+                    // If composition fails before it assumes ownership, release it here.
+                    cachedCalligraphy?.let { bitmap ->
+                        if (!bitmap.isRecycled) bitmap.recycle()
+                    }
+                }
 
-        val old = _uiState.value.previewBitmap
-        _uiState.update { it.copy(previewBitmap = preview, previewFrameIndex = safeIndex) }
-        if (old != null && old !== preview && !old.isRecycled) {
-            old.recycle()
-        }
+                currentCoroutineContext().ensureActive()
+                withContext(Dispatchers.Main.immediate) {
+                    if (generation == previewRequestGeneration && !_uiState.value.isRendering) {
+                        val old = _uiState.value.previewBitmap
+                        _uiState.update { it.copy(previewBitmap = rendered, previewFrameIndex = safeIndex) }
+                        if (old != null && old !== rendered && !old.isRecycled) old.recycle()
+                        rendered = null
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: OutOfMemoryError) {
+                withContext(Dispatchers.Main.immediate) {
+                    if (generation == previewRequestGeneration) {
+                        _uiState.update { it.copy(statusMessage = "تعذّر إنشاء المعاينة لنقص الذاكرة.") }
+                    }
+                }
+            } catch (error: Exception) {
+                withContext(Dispatchers.Main.immediate) {
+                    if (generation == previewRequestGeneration) {
+                        _uiState.update {
+                            it.copy(statusMessage = "تعذّر تحديث المعاينة: ${error.localizedMessage ?: "خطأ غير معروف"}")
+                        }
+                    }
+                }
+            } finally {
+                rendered?.let { if (!it.isRecycled) it.recycle() }
+                if (previewRenderJob === currentCoroutineContext()[Job]) {
+                    previewRenderJob = null
+                }
+            }
+        }.also { previewRenderJob = it }
     }
 
     fun togglePreviewPlayback() {
@@ -515,7 +569,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     val state = _uiState.value
                     val total = state.frameCount.coerceAtLeast(1)
                     val nextIndex = (state.previewFrameIndex + 1) % total
-                    refreshSinglePreview(frameIndex = nextIndex)
+                    requestPreview(nextIndex)?.join()
                     val remainingNanos = (intervalNanos - (System.nanoTime() - tickStart)).coerceAtLeast(0L)
                     if (remainingNanos > 0L) delay((remainingNanos / 1_000_000L).coerceAtLeast(1L))
                 }
@@ -579,6 +633,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         if (_uiState.value.isRendering) return
         exportJob?.cancel()
         exportJob = viewModelScope.launch {
+            previewRenderJob?.cancelAndJoin()
             val state = _uiState.value
             _uiState.update {
                 it.copy(
@@ -752,6 +807,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     override fun onCleared() {
         stopPreviewPlayback()
+        previewRenderJob?.cancel()
         clearStylizedCalligraphyCache()
         super.onCleared()
         BatchRenderManager.recycleFrames(sourceFrames)
