@@ -82,6 +82,36 @@ class QifRenderPipeline(
         onFrameRgbaReady: (frameIndex: Int, rgbaTopDown: ByteArray) -> Unit,
         onProgress: (completedFrames: Int, totalFrames: Int) -> Unit = { _, _ -> },
         sourceTextureProvider: ((frameIndex: Int, timeSeconds: Float) -> Int)? = null
+    ): List<ByteArray> = renderSequenceInternal(
+        sourceTextureId, sourceWidth, sourceHeight, thicknessRatioProvider,
+        onFrameRgbaReady, onProgress, sourceTextureProvider, collectFrames = true
+    )
+
+    /** Streams completed frames to the consumer without retaining the 60-frame RGBA list. */
+    fun renderSequenceTo(
+        sourceTextureId: Int,
+        sourceWidth: Int,
+        sourceHeight: Int,
+        thicknessRatioProvider: (frameIndex: Int, timeSeconds: Float) -> Float,
+        onFrameRgbaReady: (frameIndex: Int, rgbaTopDown: ByteArray) -> Unit,
+        onProgress: (completedFrames: Int, totalFrames: Int) -> Unit = { _, _ -> },
+        sourceTextureProvider: ((frameIndex: Int, timeSeconds: Float) -> Int)? = null
+    ) {
+        renderSequenceInternal(
+            sourceTextureId, sourceWidth, sourceHeight, thicknessRatioProvider,
+            onFrameRgbaReady, onProgress, sourceTextureProvider, collectFrames = false
+        )
+    }
+
+    private fun renderSequenceInternal(
+        sourceTextureId: Int,
+        sourceWidth: Int,
+        sourceHeight: Int,
+        thicknessRatioProvider: (frameIndex: Int, timeSeconds: Float) -> Float,
+        onFrameRgbaReady: (frameIndex: Int, rgbaTopDown: ByteArray) -> Unit,
+        onProgress: (completedFrames: Int, totalFrames: Int) -> Unit,
+        sourceTextureProvider: ((frameIndex: Int, timeSeconds: Float) -> Int)?,
+        collectFrames: Boolean
     ): List<ByteArray> {
         checkPrepared()
         require(sourceTextureId != 0 || sourceTextureProvider != null) {
@@ -90,17 +120,19 @@ class QifRenderPipeline(
         require(sourceWidth > 0 && sourceHeight > 0)
         val mode = resolveAspectMode(sourceWidth, sourceHeight)
         val aspectRatio = sourceWidth.toFloat() / sourceHeight.toFloat()
-        val completed = arrayOfNulls<ByteArray>(spec.totalFrames)
+        val completed = if (collectFrames) arrayOfNulls<ByteArray>(spec.totalFrames) else null
         var completedCount = 0
 
         fun collectReady() {
             while (true) {
                 val ready = readback.pollCompletedFrame() ?: return
                 val (index, rgba) = ready
-                check(index in completed.indices) { "Unexpected PBO frame index $index." }
-                check(completed[index] == null) { "Duplicate PBO frame index $index." }
+                check(index in 0 until spec.totalFrames) { "Unexpected PBO frame index $index." }
                 val bytes = flipRowsToTopDown(rgba)
-                completed[index] = bytes
+                if (completed != null) {
+                    check(completed[index] == null) { "Duplicate PBO frame index $index." }
+                    completed[index] = bytes
+                }
                 completedCount++
                 onFrameRgbaReady(index, bytes)
                 onProgress(completedCount, spec.totalFrames)
@@ -188,9 +220,11 @@ class QifRenderPipeline(
             GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, 0)
         }
 
-        return List(spec.totalFrames) { index ->
-            requireNotNull(completed[index]) { "Missing rendered frame $index." }
-        }
+        return completed?.let { frames ->
+            List(spec.totalFrames) { index ->
+                requireNotNull(frames[index]) { "Missing rendered frame $index." }
+            }
+        } ?: emptyList()
     }
 
     fun release() {
