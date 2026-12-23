@@ -28,6 +28,19 @@ interface GifEncoderBackend {
         height: Int,
         profile: GifCompressionProfile
     ): ByteArray
+
+    fun encodeSequence(
+        frameCount: Int,
+        frameProvider: (Int) -> ByteArray,
+        width: Int,
+        height: Int,
+        profile: GifCompressionProfile
+    ): ByteArray = encode(
+        List(frameCount, frameProvider),
+        width,
+        height,
+        profile
+    )
 }
 
 /** Adapter over the project's real palette quantizer and GIF LZW encoder. */
@@ -54,20 +67,48 @@ class AndroidGifEncoderBackend(
         }
         return encoder.encodeRgbaFramesToBytes(
             framesRgba,
-            GifEncoderEngine.EncodeOptions(
-                width = width,
-                height = height,
-                fps = 10,
-                ditherMode = ditherMode,
-                useGlobal256Palette = true,
-                paletteColorCount = profile.paletteColors,
-                ditherStrength = profile.ditherStrength,
-                wingQuantizationLevels = profile.wingQuantizationLevels,
-                wingVerticalAxis = profile.wingVerticalAxis,
-                wingCoreHalfExtent = profile.wingCoreHalfExtent
-            )
+            optionsFor(width, height, profile, ditherMode)
         )
     }
+
+    override fun encodeSequence(
+        frameCount: Int,
+        frameProvider: (Int) -> ByteArray,
+        width: Int,
+        height: Int,
+        profile: GifCompressionProfile
+    ): ByteArray {
+        require(width == QifRenderSpec.DEFAULT.sizePx && height == QifRenderSpec.DEFAULT.sizePx)
+        require(frameCount == QifRenderSpec.DEFAULT.totalFrames)
+        val ditherMode = if (profile.ditherStrength <= 0f) {
+            GifEncoderEngine.DitherMode.NONE
+        } else {
+            GifEncoderEngine.DitherMode.ORDERED_LIGHT
+        }
+        return encoder.encodeRgbaFrameSequenceToBytes(
+            frameCount,
+            frameProvider,
+            optionsFor(width, height, profile, ditherMode)
+        )
+    }
+
+    private fun optionsFor(
+        width: Int,
+        height: Int,
+        profile: GifCompressionProfile,
+        ditherMode: GifEncoderEngine.DitherMode
+    ) = GifEncoderEngine.EncodeOptions(
+        width = width,
+        height = height,
+        fps = 10,
+        ditherMode = ditherMode,
+        useGlobal256Palette = true,
+        paletteColorCount = profile.paletteColors,
+        ditherStrength = profile.ditherStrength,
+        wingQuantizationLevels = profile.wingQuantizationLevels,
+        wingVerticalAxis = profile.wingVerticalAxis,
+        wingCoreHalfExtent = profile.wingCoreHalfExtent
+    )
 }
 
 data class SmartGifExportResult(
@@ -91,6 +132,44 @@ class SmartGifExporter(
         GifCompressionProfile(256, 0.05f, 10, 16),
         GifCompressionProfile(256, 0f, 10, 8)
     )
+
+    /**
+     * Bounded-heap export path. The provider should return one frame on demand
+     * from a seekable backing store; no frame list is materialized by this class.
+     */
+    fun exportWithinBudget(
+        frameCount: Int,
+        frameProvider: (Int) -> ByteArray,
+        wingVerticalAxis: Boolean = false,
+        wingCoreHalfExtent: Float = 0.28f
+    ): SmartGifExportResult {
+        require(frameCount == spec.totalFrames) {
+            "Exactly ${spec.totalFrames} frames are required; got $frameCount."
+        }
+        var lastBytes = ByteArray(0)
+        var lastProfile = profiles.first()
+        profiles.forEachIndexed { index, profile ->
+            val activeProfile = profile.copy(
+                wingVerticalAxis = wingVerticalAxis,
+                wingCoreHalfExtent = wingCoreHalfExtent
+            )
+            val encoded = backend.encodeSequence(
+                frameCount, frameProvider, spec.sizePx, spec.sizePx, activeProfile
+            )
+            lastBytes = encoded
+            lastProfile = activeProfile
+            val budget = verifyGifBudget(encoded, spec)
+            if (budget is ExportBudgetResult.WithinBudget) {
+                return SmartGifExportResult(encoded, budget, activeProfile, index + 1)
+            }
+        }
+        return SmartGifExportResult(
+            bytes = lastBytes,
+            budget = verifyGifBudget(lastBytes, spec),
+            selectedProfile = lastProfile,
+            attempts = profiles.size
+        )
+    }
 
     fun exportWithinBudget(
         framesRgba: List<ByteArray>,
