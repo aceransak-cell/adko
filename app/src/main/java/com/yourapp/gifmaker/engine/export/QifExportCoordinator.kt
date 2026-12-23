@@ -7,6 +7,8 @@ import com.yourapp.gifmaker.engine.opengl.QifGlesPipelineFactory
 import com.yourapp.gifmaker.engine.opengl.QifRenderPipeline
 import com.yourapp.gifmaker.engine.opengl.QifRenderSpec
 import java.io.Closeable
+import java.io.File
+import java.io.RandomAccessFile
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -92,31 +94,59 @@ class QifExportCoordinator(
         check(!closed.get()) { "Export coordinator is closed." }
         check(prepared.get()) { "Call prepare() before renderAndEncode()." }
 
-        val rendered = eglThread.execute {
-            renderPipeline.renderSequence(
-                sourceTextureId = sourceTextureId,
-                sourceWidth = sourceWidth,
-                sourceHeight = sourceHeight,
-                thicknessRatioProvider = thicknessRatioProvider,
-                onFrameRgbaReady = { _, _ -> },
-                onProgress = onProgress,
-                sourceTextureProvider = sourceTextureProvider
-            )
-        }
-        return rendered.thenApplyAsync({ frames ->
-            val verticalWings = sourceHeight > sourceWidth
-            val aspect = sourceWidth.toFloat() / sourceHeight.toFloat()
-            val coreHalf = if (verticalWings) {
-                (0.5f * minOf(aspect, 1f)).coerceIn(0.15f, 0.5f)
-            } else {
-                (0.5f / aspect).coerceIn(0.15f, 0.5f)
+        // A seekable temporary spool keeps the 60 RGBA frames off the Java heap.
+        // Frames may complete out of order from the PBO ring, so each is written
+        // at its deterministic frame offset rather than appended blindly.
+        return CompletableFuture.supplyAsync({
+            File.createTempFile("adko-qif-frames-", ".rgba")
+        }, encoderExecutor).thenCompose { frameFile ->
+            val frameBytes = QifRenderSpec.DEFAULT.frameByteCountRgba
+            val renderFuture = eglThread.execute {
+                RandomAccessFile(frameFile, "rw").use { spool ->
+                    spool.setLength(frameBytes.toLong() * QifRenderSpec.DEFAULT.totalFrames)
+                    renderPipeline.renderSequenceTo(
+                        sourceTextureId = sourceTextureId,
+                        sourceWidth = sourceWidth,
+                        sourceHeight = sourceHeight,
+                        thicknessRatioProvider = thicknessRatioProvider,
+                        onFrameRgbaReady = { frameIndex, rgba ->
+                            require(rgba.size == frameBytes) {
+                                "Rendered frame $frameIndex has an invalid byte count."
+                            }
+                            spool.seek(frameIndex.toLong() * frameBytes)
+                            spool.write(rgba)
+                        },
+                        onProgress = onProgress,
+                        sourceTextureProvider = sourceTextureProvider
+                    )
+                }
             }
-            gifExporter.exportWithinBudget(
-                frames,
-                wingVerticalAxis = verticalWings,
-                wingCoreHalfExtent = coreHalf
-            )
-        }, encoderExecutor)
+
+            renderFuture.thenApplyAsync({
+                val verticalWings = sourceHeight > sourceWidth
+                val aspect = sourceWidth.toFloat() / sourceHeight.toFloat()
+                val coreHalf = if (verticalWings) {
+                    (0.5f * minOf(aspect, 1f)).coerceIn(0.15f, 0.5f)
+                } else {
+                    (0.5f / aspect).coerceIn(0.15f, 0.5f)
+                }
+                RandomAccessFile(frameFile, "r").use { spool ->
+                    gifExporter.exportWithinBudget(
+                        frameCount = QifRenderSpec.DEFAULT.totalFrames,
+                        frameProvider = { frameIndex ->
+                            val rgba = ByteArray(frameBytes)
+                            spool.seek(frameIndex.toLong() * frameBytes)
+                            spool.readFully(rgba)
+                            rgba
+                        },
+                        wingVerticalAxis = verticalWings,
+                        wingCoreHalfExtent = coreHalf
+                    )
+                }
+            }, encoderExecutor).whenComplete { _, _ ->
+                if (frameFile.exists()) frameFile.delete()
+            }
+        }
     }
 
     /**
