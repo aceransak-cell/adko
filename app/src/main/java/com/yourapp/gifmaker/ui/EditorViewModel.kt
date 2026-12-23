@@ -13,6 +13,7 @@ import com.yourapp.gifmaker.engine.export.MediaStoreSaver
 import com.yourapp.gifmaker.engine.export.QifExportCoordinator
 import com.yourapp.gifmaker.engine.pipeline.BatchRenderManager
 import com.yourapp.gifmaker.engine.pipeline.FrameLayerComposer
+import com.yourapp.gifmaker.engine.pipeline.FileBackedVideoFrameSource
 import com.yourapp.gifmaker.engine.pipeline.VideoFrameExtractor
 import com.yourapp.gifmaker.engine.shaders.SmartGradientPalette
 import com.yourapp.gifmaker.engine.shaders.ShaderUniforms
@@ -46,6 +47,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     val uiState: StateFlow<EditorUiState> = _uiState.asStateFlow()
 
     private var sourceFrames: List<Bitmap> = emptyList()
+    private var videoFrameSource: FileBackedVideoFrameSource? = null
     private var exportJob: Job? = null
     private var previewPlaybackJob: Job? = null
     private var previewRenderJob: Job? = null
@@ -189,12 +191,14 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
         viewModelScope.launch {
             var pendingExtractedFrames: List<Bitmap>? = null
+            var pendingVideoSource: FileBackedVideoFrameSource? = null
             try {
                 val extracted = withContext(Dispatchers.IO) {
                     val frames = if (isVideo) {
-                        VideoFrameExtractor.extractVideoFrames(
+                        pendingVideoSource = VideoFrameExtractor.extractVideoFrameSource(
                             context = getApplication<Application>(),
                             videoUri = uri,
+                            cacheDirectory = getApplication<Application>().cacheDir,
                             startTimeMs = requestState.videoStartTimeMs,
                             frameCount = requestState.frameCount,
                             fps = requestState.fps,
@@ -204,6 +208,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                                 }
                             }
                         )
+                        emptyList()
                     } else {
                         val bitmap = CalligraphyImporter.loadFromUri(
                             context = getApplication<Application>(),
@@ -229,9 +234,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 pendingExtractedFrames = extracted
                 previewRenderJob?.cancelAndJoin()
                 val oldFrames = sourceFrames
+                val oldVideoSource = videoFrameSource
                 sourceFrames = extracted
+                videoFrameSource = pendingVideoSource
+                pendingVideoSource = null
                 pendingExtractedFrames = null
                 BatchRenderManager.recycleFrames(oldFrames)
+                oldVideoSource?.close()
 
                 _uiState.update {
                     it.copy(
@@ -264,6 +273,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 }
             } finally {
                 pendingExtractedFrames?.let { BatchRenderManager.recycleFrames(it) }
+                pendingVideoSource?.close()
             }
         }
     }
@@ -493,25 +503,29 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private fun requestPreview(frameIndex: Int): Job? {
         val state = _uiState.value
         val safeIndex = frameIndex.coerceIn(0, state.frameCount.coerceAtLeast(1) - 1)
-        val source = sourceFrames.getOrNull(safeIndex) ?: sourceFrames.firstOrNull() ?: return null
+        val sourceStore = videoFrameSource
+        val source = sourceFrames.getOrNull(safeIndex) ?: sourceFrames.firstOrNull()
+        if (sourceStore == null && source == null) return null
         val generation = ++previewRequestGeneration
         previewRenderJob?.cancel()
 
         val job = viewModelScope.launch(Dispatchers.Default, start = CoroutineStart.LAZY) {
             var rendered: Bitmap? = null
             try {
-                val palette = SmartGradientPalette.generate(
-                    baseColor = state.baseColorArgb,
-                    colorCount = state.gradientColorCount,
-                    metallicBoost = state.metallic
-                )
-                val cachedCalligraphy = getOrBuildStylizedCalligraphy(state, safeIndex, palette)
-                rendered = try {
+                val composeFrame: (Bitmap) -> Bitmap = { sourceBitmap ->
+                    val palette = SmartGradientPalette.generate(
+                        baseColor = state.baseColorArgb,
+                        colorCount = state.gradientColorCount,
+                        metallicBoost = state.metallic
+                    )
+                    val cachedCalligraphy = getOrBuildStylizedCalligraphy(state, safeIndex, palette)
+
+                    try {
                     FrameLayerComposer.composeFrame(
                         FrameLayerComposer.ComposeRequest(
                             frameIndex = safeIndex,
                             totalFrames = state.frameCount,
-                            baseMediaFrame = source,
+                            baseMediaFrame = sourceBitmap,
                             mirrorMode = state.mirrorMode,
                             frameStyle = state.frameStyle,
                             frameMotionPreset = state.frameMotionPreset,
@@ -537,13 +551,16 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                             specularIntensity = state.specularIntensity
                         )
                     )
-                } finally {
-                    // FrameLayerComposer owns and recycles this short-lived copy.
-                    // If composition fails before it assumes ownership, release it here.
-                    cachedCalligraphy?.let { bitmap ->
-                        if (!bitmap.isRecycled) bitmap.recycle()
+                    } finally {
+                        cachedCalligraphy?.let { bitmap ->
+                            if (!bitmap.isRecycled) bitmap.recycle()
+                        }
                     }
                 }
+                rendered = sourceStore?.withFrame(safeIndex) { bitmap ->
+                    composeFrame(bitmap)
+                } ?: composeFrame(source!!)
+
 
                 currentCoroutineContext().ensureActive()
                 withContext(Dispatchers.Main.immediate) {
@@ -684,12 +701,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     colorCount = state.gradientColorCount,
                     metallicBoost = state.metallic
                 )
-                val exportSources = when {
-                    sourceFrames.isEmpty() -> throw IllegalStateException("لا توجد وسائط مصدر للتصدير.")
-                    sourceFrames.size == RenderConfig.FRAME_COUNT -> sourceFrames
-                    else -> List(RenderConfig.FRAME_COUNT) { index ->
-                        sourceFrames[index % sourceFrames.size]
-                    }
+                val videoSource = videoFrameSource
+                if (videoSource == null && sourceFrames.isEmpty()) {
+                    throw IllegalStateException("لا توجد وسائط مصدر للتصدير.")
                 }
 
                 environmentMap = withContext(Dispatchers.Default) {
@@ -726,8 +740,14 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     _uiState.update {
                         it.copy(progressText = "رندر 60 إطاراً عبر EGL14 وOpenGL ES 3.0...")
                     }
-                    coordinator!!.renderBitmapsAndEncode(
-                        sourceFrames = exportSources,
+                    coordinator!!.renderFrameProviderAndEncode(
+                        frameCount = RenderConfig.FRAME_COUNT,
+                        sourceWidth = RenderConfig.CANVAS_SIZE,
+                        sourceHeight = RenderConfig.CANVAS_SIZE,
+                        sourceFrameProvider = { frameIndex ->
+                            videoSource?.decodeFrame(frameIndex % videoSource.frameCount)
+                                ?: sourceFrames[frameIndex % sourceFrames.size].copy(Bitmap.Config.ARGB_8888, false)
+                        },
                         thicknessRatioProvider = { frameIndex, _ ->
                             val motion = FrameMotionEngine.evaluate(
                                 frameIndex = frameIndex,
@@ -849,13 +869,17 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         // Defer source recycling until that worker has exited to avoid recycling
         // a source bitmap while the renderer is still reading it.
         val framesToRelease = sourceFrames
+        val videoSourceToRelease = videoFrameSource
         sourceFrames = emptyList()
+        videoFrameSource = null
         if (pendingPreview != null && pendingPreview.isActive) {
             pendingPreview.invokeOnCompletion {
                 BatchRenderManager.recycleFrames(framesToRelease)
+                videoSourceToRelease?.close()
             }
         } else {
             BatchRenderManager.recycleFrames(framesToRelease)
+            videoSourceToRelease?.close()
         }
         _uiState.value.previewBitmap?.let { if (!it.isRecycled) it.recycle() }
     }
