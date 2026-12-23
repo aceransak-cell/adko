@@ -807,10 +807,23 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     override fun onCleared() {
         stopPreviewPlayback()
-        previewRenderJob?.cancel()
+        val pendingPreview = previewRenderJob
+        pendingPreview?.cancel()
         clearStylizedCalligraphyCache()
         super.onCleared()
-        BatchRenderManager.recycleFrames(sourceFrames)
+
+        // A synchronous Canvas composition cannot be interrupted mid-draw.
+        // Defer source recycling until that worker has exited to avoid recycling
+        // a source bitmap while the renderer is still reading it.
+        val framesToRelease = sourceFrames
+        sourceFrames = emptyList()
+        if (pendingPreview != null && pendingPreview.isActive) {
+            pendingPreview.invokeOnCompletion {
+                BatchRenderManager.recycleFrames(framesToRelease)
+            }
+        } else {
+            BatchRenderManager.recycleFrames(framesToRelease)
+        }
         _uiState.value.previewBitmap?.let { if (!it.isRecycled) it.recycle() }
     }
 }
