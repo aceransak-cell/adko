@@ -162,6 +162,62 @@ class QifExportCoordinator(
     }
 
     /**
+     * Renders a disk-backed frame provider without materializing a Bitmap list.
+     * Each provider result is caller-owned and is recycled immediately after its
+     * pixels have been uploaded into the reusable EGL texture.
+     */
+    fun renderFrameProviderAndEncode(
+        frameCount: Int,
+        sourceWidth: Int,
+        sourceHeight: Int,
+        sourceFrameProvider: (frameIndex: Int) -> Bitmap,
+        thicknessRatioProvider: (frameIndex: Int, timeSeconds: Float) -> Float = { _, _ -> 6f / 160f },
+        onProgress: (completedFrames: Int, totalFrames: Int) -> Unit = { _, _ -> }
+    ): CompletableFuture<SmartGifExportResult> {
+        check(!closed.get()) { "Export coordinator is closed." }
+        check(prepared.get()) { "Call prepare() before rendering Bitmap frames." }
+        require(frameCount == QifRenderSpec.DEFAULT.totalFrames) {
+            "Exactly ${QifRenderSpec.DEFAULT.totalFrames} source frames are required."
+        }
+        require(sourceWidth > 0 && sourceHeight > 0)
+
+        val first = sourceFrameProvider(0)
+        require(!first.isRecycled && first.width == sourceWidth && first.height == sourceHeight) {
+            "The first source Bitmap has invalid dimensions."
+        }
+        val upload = try {
+            uploadBitmap(first)
+        } catch (error: Throwable) {
+            if (!first.isRecycled) first.recycle()
+            throw error
+        }
+
+        return upload.whenComplete { _, _ ->
+            if (!first.isRecycled) first.recycle()
+        }.thenCompose { textureId ->
+            renderAndEncode(
+                sourceTextureId = textureId,
+                sourceWidth = sourceWidth,
+                sourceHeight = sourceHeight,
+                thicknessRatioProvider = thicknessRatioProvider,
+                onProgress = onProgress,
+                sourceTextureProvider = { frameIndex, _ ->
+                    val frame = sourceFrameProvider(frameIndex)
+                    try {
+                        require(!frame.isRecycled && frame.width == sourceWidth && frame.height == sourceHeight) {
+                            "Source frame $frameIndex has invalid dimensions."
+                        }
+                        GlesBitmapTextureUploader.update(textureId, frame, sourceWidth, sourceHeight)
+                        textureId
+                    } finally {
+                        if (!frame.isRecycled) frame.recycle()
+                    }
+                }
+            )
+        }
+    }
+
+    /**
      * Renders a changing 60-frame Bitmap sequence through one reusable GL texture.
      * The caller must keep all source Bitmaps alive and unrecycled until completion.
      */
